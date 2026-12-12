@@ -1,32 +1,31 @@
 from magma import Tensor, TensorShape
 
 
-@value
-@register_passable("trivial")
-struct Symbol(CollectionElement, Stringable, EqualityComparable):
+@fieldwise_init
+struct Symbol(Equatable, TrivialRegisterPassable, Writable):
     var name: UInt32
     var dtype: DType
     var shape: TensorShape
     var trainable: Bool
 
-    fn __eq__(self, other: Self) -> Bool:
+    def __eq__(self, other: Self) -> Bool:
         return self.name == other.name
 
-    fn __ne__(self, other: Self) -> Bool:
+    def __ne__(self, other: Self) -> Bool:
         return self.name != other.name
 
-    fn __str__(self) -> String:
-        return self.json()
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write(self.json())
 
-    fn json(self) -> String:
+    def json(self) -> String:
         return (
             '{"name": "'
-            + str(self.name)
+            + String(self.name)
             + '", "dtype": "'
-            + str(self.dtype)
+            + String(self.dtype)
             + '", "shape": "'
-            + str(self.shape)
+            + String(self.shape)
             + '", "trainable": "'
-            + str(self.trainable)
+            + String(self.trainable)
             + '"}'
         )

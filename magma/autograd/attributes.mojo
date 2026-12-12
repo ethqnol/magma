@@ -1,33 +1,30 @@
-from collections import Optional, OptionalReg
-from utils.static_tuple import StaticTuple
-from utils.index import IndexList
+from std.utils.index import IndexList
+from std.utils.static_tuple import StaticTuple
 
-from magma.nn.tensor import Tensor, TensorShape, MAX_RANK
-from magma.utils.bytes import Bytes, scalar_to_bytes, bytes_to_scalar
+from magma.nn.tensor import MAX_RANK, Tensor, TensorShape
+from magma.utils.bytes import Bytes, bytes_to_scalar, scalar_to_bytes
 
-
-alias MAX_ATTRS = 10
-alias MAX_NAME_CHARS = 16
-alias MAX_DATA_BYTES = 32
+comptime MAX_ATTRS = 10
+comptime MAX_NAME_CHARS = 16
+comptime MAX_DATA_BYTES = 32
 
 
-@register_passable("trivial")
-struct AttributeType(Stringable):
-    alias BOOL = AttributeType(0, "BOOL")
-    alias INT = AttributeType(1, "INT")
-    alias FLOAT = AttributeType(2, "FLOAT")
-    alias STRING = AttributeType(3, "STRING")
-    alias INTS = AttributeType(4, "INTS")
-    alias FLOATS = AttributeType(5, "FLOATS")
+struct AttributeType(Equatable, TrivialRegisterPassable, Writable):
+    comptime BOOL = AttributeType(0, "BOOL")
+    comptime INT = AttributeType(1, "INT")
+    comptime FLOAT = AttributeType(2, "FLOAT")
+    comptime STRING = AttributeType(3, "STRING")
+    comptime INTS = AttributeType(4, "INTS")
+    comptime FLOATS = AttributeType(5, "FLOATS")
 
     var id: UInt8
     var name: Bytes[MAX_NAME_CHARS]
 
-    fn __init__(inout self, id: UInt8, name: String):
+    def __init__(out self, id: UInt8, name: String):
         self.id = id
         self.name = Bytes[MAX_NAME_CHARS](name)
 
-    fn __init__(inout self, type: DType):
+    def __init__(out self, type: DType):
         if type.is_floating_point():
             self = AttributeType.FLOAT
         elif type == DType.bool:
@@ -35,65 +32,63 @@ struct AttributeType(Stringable):
         else:
             self = AttributeType.INT
 
-    fn __eq__(self, other: Self) -> Bool:
+    def __eq__(self, other: Self) -> Bool:
         return self.id == other.id
 
-    fn __str__(self) -> String:
-        return str(self.name)
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write(self.name)
 
 
-@register_passable("trivial")
-struct AttributeVector(Sized, Stringable, CollectionElement):
+struct AttributeVector(Sized, TrivialRegisterPassable, Writable):
     var attributes: StaticTuple[Attribute, MAX_ATTRS]
     var size: Int
 
-    fn __init__(inout self, *attributes: Attribute):
+    def __init__(out self, *attributes: Attribute):
         self.attributes = StaticTuple[Attribute, MAX_ATTRS](Attribute("", ""))
         self.size = len(attributes)
         for i in range(self.size):
             self.attributes[i] = attributes[i]
 
-    @always_inline("nodebug")
-    fn __len__(self) -> Int:
+    @inline(.nodebug)
+    def __len__(self) -> Int:
         return self.size
 
-    @always_inline("nodebug")
-    fn __getitem__(self, index: Int) -> Attribute:
+    @inline(.nodebug)
+    def __getitem__(self, index: Int) -> Attribute:
         return self.attributes[index]
 
-    @always_inline("nodebug")
-    fn __getitem__(self, index: StringLiteral) -> OptionalReg[Attribute]:
+    @inline(.nodebug)
+    def __getitem__(self, index: StringLiteral) -> Optional[Attribute]:
         for i in range(self.size):
             if self.attributes[i].name == Bytes[MAX_NAME_CHARS](index):
                 return self.attributes[i]
         return None
 
-    fn __str__(self) -> String:
-        var s: String = "["
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write("[")
         for i in range(self.size):
-            s += str(self.attributes[i])
+            writer.write(self.attributes[i])
             if i < self.size - 1:
-                s += ", "
-        return s + "]"
+                writer.write(", ")
+        writer.write("]")
 
 
-@register_passable("trivial")
-struct Attribute(Stringable, CollectionElement):
+struct Attribute(TrivialRegisterPassable, Writable):
     var data_shape: IndexList[MAX_RANK]
     var name: Bytes[MAX_NAME_CHARS]
     var data: Bytes[MAX_DATA_BYTES]
     var type: AttributeType
     var size: Int
 
-    fn __init__(inout self, name: String, value: String):
-        self.data_shape = IndexList[MAX_RANK]()
+    def __init__(out self, name: String, value: String):
+        self.data_shape = IndexList[MAX_RANK](0)
         self.name = Bytes[MAX_NAME_CHARS](name)
         self.data = Bytes[MAX_DATA_BYTES](value)
         self.type = AttributeType.STRING
-        self.size = len(value)
+        self.size = value.byte_length()
 
-    fn __init__(inout self, name: String, value: TensorShape):
-        self.data_shape = IndexList[MAX_RANK]()
+    def __init__(out self, name: String, value: TensorShape):
+        self.data_shape = IndexList[MAX_RANK](0)
         self.name = Bytes[MAX_NAME_CHARS](name)
         self.data = Bytes[MAX_DATA_BYTES]()
         self.type = AttributeType.INTS
@@ -102,10 +97,12 @@ struct Attribute(Stringable, CollectionElement):
         for i in range(self.size):
             self.data_shape[i] = value._shape[i]
 
-    fn __init__[N: Int](inout self, name: String, value: IndexList[N]):
-        constrained[N < MAX_RANK, "Attribute rank must be less than MAX_RANK."]()
+    def __init__[N: Int](out self, name: String, value: IndexList[N]):
+        comptime assert (
+            N < MAX_RANK
+        ), "Attribute rank must be less than MAX_RANK."
 
-        self.data_shape = IndexList[MAX_RANK]()
+        self.data_shape = IndexList[MAX_RANK](0)
         self.name = Bytes[MAX_NAME_CHARS](name)
         self.data = Bytes[MAX_DATA_BYTES]()
         self.type = AttributeType.INTS
@@ -114,8 +111,8 @@ struct Attribute(Stringable, CollectionElement):
         for i in range(self.size):
             self.data_shape[i] = value[i]
 
-    fn __init__(inout self, name: String, value: List[Int]):
-        self.data_shape = IndexList[MAX_RANK]()
+    def __init__(out self, name: String, value: List[Int]):
+        self.data_shape = IndexList[MAX_RANK](0)
         self.name = Bytes[MAX_NAME_CHARS](name)
         self.data = Bytes[MAX_DATA_BYTES]()
         self.type = AttributeType.INTS
@@ -124,104 +121,105 @@ struct Attribute(Stringable, CollectionElement):
         for i in range(self.size):
             self.data_shape[i] = value[i]
 
-    fn __init__(inout self, name: String, value: StaticTuple[Int, _]):
-        self.data_shape = IndexList[MAX_RANK]()
+    def __init__[N: Int](out self, name: String, value: StaticTuple[Int, N]):
+        self.data_shape = IndexList[MAX_RANK](0)
         self.name = Bytes[MAX_NAME_CHARS](name)
         self.data = Bytes[MAX_DATA_BYTES]()
         self.type = AttributeType.INTS
-        self.size = len(value)
+        self.size = N
 
         for i in range(self.size):
             self.data_shape[i] = value[i]
 
-    fn __init__[dtype: DType](inout self, name: String, value: Scalar[dtype]):
-        constrained[dtype.is_numeric(), "Attribute value must be numeric."]()
+    def __init__[dtype: DType](out self, name: String, value: Scalar[dtype]):
+        comptime assert dtype.is_numeric(), "Attribute value must be numeric."
 
-        self.data_shape = IndexList[MAX_RANK]()
+        self.data_shape = IndexList[MAX_RANK](0)
         self.name = Bytes[MAX_NAME_CHARS](name)
         self.data = scalar_to_bytes[dtype, MAX_DATA_BYTES](value)
         self.type = AttributeType(dtype)
         self.size = 1
 
-    fn __init__(inout self, name: String, value: Int):
-        self.__init__(name, Int64(value))
+    def __init__(out self, name: String, value: Int):
+        self = Self(name, Int64(value))
         self.data_shape[0] = 1
 
-    fn __init__(inout self, name: String, value: FloatLiteral):
-        self.__init__(name, Float64(value))
+    def __init__(out self, name: String, value: FloatLiteral):
+        self = Self(name, Float64(value))
         self.data_shape[0] = 1
 
-    @always_inline("nodebug")
-    fn __str__(self) -> String:
-        return "Attribute(" + str(self.name) + ", " + "..." + ")"
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write("Attribute(", self.name, ", ...)")
 
-    @always_inline("nodebug")
-    fn to_string(self) -> String:
-        return str(self.data)
+    @inline(.nodebug)
+    def to_string(self) -> String:
+        return String(self.data)
 
-    @always_inline("nodebug")
-    fn to_list(self) -> List[Int]:
+    @inline(.nodebug)
+    def to_list(self) -> List[Int]:
         var result = List[Int]()
 
         for i in range(self.size):
             result.append(self.data_shape[i])
 
-        return result
+        return result^
 
-    @always_inline("nodebug")
-    fn to_shape(self) -> TensorShape:
+    @inline(.nodebug)
+    def to_shape(self) -> TensorShape:
         return TensorShape(rank=self.size, shape=self.data_shape)
 
-    @always_inline("nodebug")
-    fn to_static[N: Int](self) -> IndexList[N]:
-        constrained[N < MAX_RANK, "Attribute rank must be less than MAX_RANK."]()
+    @inline(.nodebug)
+    def to_static[N: Int](self) -> IndexList[N]:
+        comptime assert (
+            N < MAX_RANK
+        ), "Attribute rank must be less than MAX_RANK."
 
-        var result = IndexList[N]()
+        var result = IndexList[N](0)
 
         for i in range(N):
-            result[i] = int(self.data_shape[i])
+            result[i] = Int(self.data_shape[i])
 
         return result
 
-    @always_inline("nodebug")
-    fn to_scalar[dtype: DType](self) -> Scalar[dtype]:
-        constrained[dtype.is_numeric(), "Attribute value must be numeric."]()
+    @inline(.nodebug)
+    def to_scalar[dtype: DType](self) -> Scalar[dtype]:
+        comptime assert dtype.is_numeric(), "Attribute value must be numeric."
 
         return bytes_to_scalar[dtype](self.data)
 
-    @always_inline("nodebug")
-    fn to_int(self) -> Int:
-        return int(self.to_scalar[DType.int64]())
+    @inline(.nodebug)
+    def to_int(self) -> Int:
+        return Int(self.to_scalar[DType.int64]())
 
-    fn json(self) -> String:
-        var result = '{"name": "' + str(self.name) + '", '
+    def json(self) -> String:
+        var result = '{"name": "' + String(self.name) + '", '
 
-        var type: String = ""
-        var value: String = ""
+        var type_str: String
+        var value_str: String
 
         if self.type == AttributeType.STRING:
-            type = "STRING"
-            value = '"' + self.to_string() + '"'
+            type_str = "STRING"
+            value_str = '"' + self.to_string() + '"'
         elif self.type == AttributeType.INTS:
-            type = "INTS"
+            type_str = "INTS"
 
             var value_temp = self.to_shape()
-            value = "["
+            value_str = "["
             for i in range(value_temp.rank()):
-                value += str(value_temp._shape[i])
+                value_str += String(value_temp._shape[i])
                 if i < value_temp.rank() - 1:
-                    value += ", "
-            value += "]"
+                    value_str += ", "
+            value_str += "]"
         elif self.type == AttributeType.FLOAT:
-            type = "FLOAT"
-            value = str(self.to_scalar[DType.float64]())
+            type_str = "FLOAT"
+            value_str = String(self.to_scalar[DType.float64]())
         elif self.type == AttributeType.INT:
-            type = "INT"
-            value = str(self.to_int())
+            type_str = "INT"
+            value_str = String(self.to_int())
         else:
-            type = "UNKNOWN"
-            value = "UNKNOWN"
+            type_str = "UNKNOWN"
+            value_str = "UNKNOWN"
 
-        result += '"type": "' + type + '", ' + '"value": ' + value
+        result += '"type": "' + type_str + '", ' + '"value": ' + value_str
 
         return result + "}"

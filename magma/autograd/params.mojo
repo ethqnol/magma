@@ -1,80 +1,70 @@
-from collections.optional import Optional
-from memory import UnsafePointer
+from magma import Tensor, TensorShape, dtype
 
-from magma import dtype
-from magma import Tensor, TensorShape
-from .symbol import Symbol
 from .attributes import Attribute
+from .symbol import Symbol
 
 
-@value
-struct Param(CollectionElement, Stringable):
+struct Param(Copyable, Movable, Writable):
     var data: Optional[List[Scalar[dtype]]]
     var initializer: Optional[Attribute]
 
-    fn __init__(inout self):
+    def __init__(out self):
         self.data = None
         self.initializer = None
 
-    fn __init__(inout self, data: List[Scalar[dtype]]):
-        self.data = data
+    def __init__(out self, var data: List[Scalar[dtype]]):
+        self.data = data^
         self.initializer = None
 
-    fn __init__(inout self, data: Scalar[dtype]):
-        self.data = List[Scalar[dtype]](data)
+    def __init__(out self, data: Scalar[dtype]):
+        var buf: List[Scalar[dtype]] = [data]
+        self.data = buf^
         self.initializer = None
 
-    fn __init__(inout self, initializer: String, *args: Scalar[dtype]):
-        # Supported initializers:
-        #   "random_uniform", lower_bound, upper_bound
-        #   "random_normal", mean, std
-        #   #TODO: "kaiming_uniform", mode, nonlinearity
-        #   #TODO: "kaiming_normal", mode, nonlinearity
+    def __init__(out self, initializer: String, *args: Scalar[dtype]):
         self.initializer = Attribute("initializer", initializer)
         var data = List[Scalar[dtype]]()
         for arg in args:
             data.append(arg)
-        self.data = data
+        self.data = data^
 
-    fn __getitem__(self, i: Int) -> Optional[Scalar[dtype]]:
+    def __getitem__(self, i: Int) -> Optional[Scalar[dtype]]:
         if self.data:
             return self.data.value()[i]
-        else:
-            return None
+        return None
 
-    fn __str__(self) -> String:
-        var s: String = ""
+    def write_to(self, mut writer: Some[Writer]):
         if self.data:
-            var data = self.data.value()
-            s += "["
+            ref data = self.data.value()
+            writer.write("[")
             for i in range(len(data)):
-                s += str(data[i])
+                writer.write(data[i])
                 if i < len(data) - 1:
-                    s += ", "
-            s += "]"
-        return s
+                    writer.write(", ")
+            writer.write("]")
 
 
-@value
-struct ParamDict(Sized):
+struct ParamDict(Copyable, Movable, Sized):
     var symbols: List[Symbol]
     var values: List[Param]
 
-    fn __init__(inout self):
+    def __init__(out self):
         self.symbols = List[Symbol]()
         self.values = List[Param]()
 
-    fn put(inout self, param_id: Symbol, value: Param = Param()):
+    def put(mut self, param_id: Symbol, var value: Param = Param()):
         self.symbols.append(param_id)
-        self.values.append(value)
+        self.values.append(value^)
 
-    fn get_tensor(self, idx: Int) -> Tensor[dtype]:
+    def get_tensor(self, idx: Int) -> Tensor[dtype]:
         # May only be called at runtime
-        var num = self.symbols[idx].shape.num_elements()
-        var t = UnsafePointer[Scalar[dtype]].alloc(num)
+        var t = Tensor[dtype](self.symbols[idx].shape)
+        var num = t.num_elements()
         for i in range(num):
-            t[i] = self.values[idx][i].value()
-        return Tensor[dtype](t, self.symbols[idx].shape)
+            var val = self.values[idx][i]
+            if val:
+                t[i] = val.value()
+        return t^
 
-    fn __len__(self) -> Int:
+    def __len__(self) -> Int:
         return len(self.symbols)

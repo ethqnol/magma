@@ -1,25 +1,23 @@
-from python.python import Python
-from collections.optional import Optional, OptionalReg
+from std.python import Python
 
+from magma import Tensor, TensorShape, dtype, seed
+
+from .attributes import Attribute, AttributeVector
 from .node import Node
-from .attributes import AttributeVector, Attribute
+from .ops import OP, dynamic_result_shape, static_result_shape
+from .params import Param, ParamDict
 from .symbol import Symbol
-from .ops import OP, static_result_shape, dynamic_result_shape
-from .params import ParamDict, Param
-
-from magma import seed, dtype
-from magma import Tensor, TensorShape
 
 
-struct Graph:
+struct Graph(Copyable, Movable):
     var inputs: List[Symbol]
     var params: ParamDict
     var nodes: List[Node]
     var outputs: List[Symbol]
-    var loss_out: OptionalReg[Symbol]
+    var loss_out: Optional[Symbol]
     var symbol_count: UInt32
 
-    fn __init__(inout self):
+    def __init__(out self):
         self.inputs = List[Symbol]()
         self.params = ParamDict()
         self.nodes = List[Node]()
@@ -27,130 +25,170 @@ struct Graph:
         self.loss_out = None
         self.symbol_count = 0
 
-    fn __moveinit__(inout self, owned other: Graph):
-        self.inputs = other.inputs^
-        self.params = other.params^
-        self.nodes = other.nodes^
-        self.outputs = other.outputs^
-        self.loss_out = other.loss_out
-        self.symbol_count = other.symbol_count
+    def __init__(out self, *, deinit move: Self):
+        self.inputs = move.inputs^
+        self.params = move.params^
+        self.nodes = move.nodes^
+        self.outputs = move.outputs^
+        self.loss_out = move.loss_out
+        self.symbol_count = move.symbol_count
 
-    fn create_symbol(inout self, shape: TensorShape, data: Optional[Param] = None, trainable: Bool = False, is_input: Bool = False) -> Symbol:
+    def create_symbol(
+        mut self,
+        shape: TensorShape,
+        var data: Optional[Param] = None,
+        trainable: Bool = False,
+        is_input: Bool = False,
+    ) -> Symbol:
         var symbol = Symbol(self.symbol_count, dtype, shape, trainable)
         self.symbol_count += 1
 
         if is_input:
             self.inputs.append(symbol)
         else:
-            if data is not None:
-                self.params.put(symbol, data.value())
+            if data:
+                self.params.put(symbol, data.unsafe_take())
             else:
                 self.params.put(symbol)
 
         return symbol
 
-    fn input(inout self, shape: TensorShape, trainable: Bool = False) -> Symbol:
+    def input(mut self, shape: TensorShape, trainable: Bool = False) -> Symbol:
         return self.create_symbol(shape, trainable=trainable, is_input=True)
 
-    fn param(inout self, shape: TensorShape, init: Param, trainable: Bool = True) -> Symbol:
-        return self.create_symbol(shape, init, trainable)
+    def param(
+        mut self,
+        shape: TensorShape,
+        var init: Param,
+        trainable: Bool = True,
+    ) -> Symbol:
+        return self.create_symbol(shape, init^, trainable)
 
-    fn param(inout self, shape: TensorShape, trainable: Bool = True) -> Symbol:
+    def param(mut self, shape: TensorShape, trainable: Bool = True) -> Symbol:
         return self.create_symbol(shape, trainable=trainable)
 
-    fn scalar(inout self, value: Scalar[dtype]) -> Symbol:
+    def scalar(mut self, value: Scalar[dtype]) -> Symbol:
         return self.create_symbol(TensorShape(1), Param(value), trainable=False)
 
-    fn constant(inout self, shape: TensorShape, data: List[Scalar[dtype]]) -> Symbol:
-        return self.create_symbol(shape, Param(data), trainable=False)
+    def constant(
+        mut self, shape: TensorShape, var data: List[Scalar[dtype]]
+    ) -> Symbol:
+        return self.create_symbol(shape, Param(data^), trainable=False)
 
-    fn out(inout self, symbol: Symbol):
+    def out(mut self, symbol: Symbol):
         self.outputs.append(symbol)
 
-    fn loss(inout self, symbol: Symbol):
+    def loss(mut self, symbol: Symbol):
         self.loss_out = symbol
 
-    fn op(
-        inout self,
+    def op(
+        mut self,
         op: OP,
         *operands: Symbol,
         attributes: AttributeVector = AttributeVector(),
     ) -> Symbol:
         var res_shape = static_result_shape(op, operands, attributes)
-        var res = Symbol(self.symbol_count, dtype, res_shape, self.result_trainable(operands))
+        var res = Symbol(
+            self.symbol_count,
+            dtype,
+            res_shape,
+            self.result_trainable(operands),
+        )
         self.symbol_count += 1
 
-        var inputs = List[Symbol]()
-        inputs.reserve(len(operands))
-
+        var inputs = List[Symbol](capacity=len(operands))
         for operand in operands:
             inputs.append(operand)
 
-        self.nodes.append(Node(op, inputs, List[Symbol](res), attributes))
+        var outputs: List[Symbol] = [res]
+        self.nodes.append(Node(op, inputs^, outputs^, attributes))
         return res
 
-    fn op(
-        inout self,
+    def op(
+        mut self,
         op: OP,
         operand_1: Symbol,
         operand_2: Float64,
         attributes: AttributeVector = AttributeVector(),
     ) -> Symbol:
-        return self.op(op, operand_1, self.scalar(operand_2.cast[dtype]()), attributes=attributes)
+        return self.op(
+            op,
+            operand_1,
+            self.scalar(operand_2.cast[dtype]()),
+            attributes=attributes,
+        )
 
-    fn op(
-        inout self,
+    def op(
+        mut self,
         op: OP,
         operand_1: Float64,
         operand_2: Symbol,
         attributes: AttributeVector = AttributeVector(),
     ) -> Symbol:
-        return self.op(op, self.scalar(operand_1.cast[dtype]()), operand_2, attributes=attributes)
+        return self.op(
+            op,
+            self.scalar(operand_1.cast[dtype]()),
+            operand_2,
+            attributes=attributes,
+        )
 
-    fn create_symbols(inout self, shapes: List[TensorShape], trainable: Bool = False) -> List[Symbol]:
-        var symbols = List[Symbol]()
-        symbols.reserve(len(shapes))
-        
+    def create_symbols(
+        mut self, shapes: List[TensorShape], trainable: Bool = False
+    ) -> List[Symbol]:
+        var symbols = List[Symbol](capacity=len(shapes))
+
         for shape in shapes:
-            symbols.append(Symbol(self.symbol_count, dtype, shape[], trainable))
+            symbols.append(Symbol(self.symbol_count, dtype, shape, trainable))
             self.symbol_count += 1
-        
-        return symbols
 
-    fn add_node(inout self, op: OP, inputs: List[Symbol], outputs: List[Symbol], attributes: AttributeVector):
-        self.nodes.append(Node(op, inputs, outputs, attributes))
+        return symbols^
 
-    fn concat(inout self, *operands: Symbol, dim: Int = 0) -> Symbol:
+    def add_node(
+        mut self,
+        op: OP,
+        var inputs: List[Symbol],
+        var outputs: List[Symbol],
+        attributes: AttributeVector,
+    ):
+        self.nodes.append(Node(op, inputs^, outputs^, attributes))
+
+    def concat(mut self, *operands: Symbol, dim: Int = 0) -> Symbol:
         var attributes = AttributeVector(Attribute("dim", dim))
         var res_shape = dynamic_result_shape(OP.CONCAT, operands, attributes)[0]
-        var res_symbols = self.create_symbols(List[TensorShape](res_shape), self.result_trainable(operands))
+        var res_shapes: List[TensorShape] = [res_shape]
+        var res_symbols = self.create_symbols(
+            res_shapes, self.result_trainable(operands)
+        )
 
-        var operand_list = List[Symbol]()
-        operand_list.reserve(len(operands))
+        var operand_list = List[Symbol](capacity=len(operands))
         for operand in operands:
             operand_list.append(operand)
 
-        self.add_node(OP.CONCAT, operand_list, res_symbols, attributes)
-        return res_symbols[0]
+        var out_sym = res_symbols[0]
+        self.add_node(OP.CONCAT, operand_list^, res_symbols^, attributes)
+        return out_sym
 
-    fn split(
-        inout self, operand: Symbol, sections: List[Int], dim: Int = 0
+    def split(
+        mut self, operand: Symbol, sections: List[Int], dim: Int = 0
     ) -> List[Symbol]:
-        var attributes = AttributeVector(Attribute("sections", TensorShape(sections)), Attribute("dim", dim))
+        var attributes = AttributeVector(
+            Attribute("sections", TensorShape(sections)), Attribute("dim", dim)
+        )
         var res_shapes = dynamic_result_shape(OP.SPLIT, operand, attributes)
-        var trainable = self.result_trainable(operand)
+        var trainable = operand.trainable
         var result_symbols = self.create_symbols(res_shapes, trainable)
-        self.add_node(OP.SPLIT, List[Symbol](operand), result_symbols, attributes)
-        return result_symbols
+        var op_inputs: List[Symbol] = [operand]
+        self.add_node(OP.SPLIT, op_inputs^, result_symbols.copy(), attributes)
+        return result_symbols^
 
     @staticmethod
-    fn result_trainable(operands: VariadicList[Symbol]) -> Bool:
+    def result_trainable(operands: VariadicList[Symbol, ...]) -> Bool:
         for operand in operands:
             if operand.trainable:
                 return True
         return False
 
-    fn json(self) -> String:
+    def json(self) -> String:
         var result: String = '{"graph_name": "magma", "nodes": ['
         for i in range(len(self.nodes)):
             result += self.nodes[i].json()
@@ -177,39 +215,11 @@ struct Graph:
         result += "]}"
         return result
 
-    fn render(self, render_type: String = "node") raises:
+    def render(self, render_type: String = "node") raises:
         Python.add_to_path("./magma/utils")
         var renderer = Python.import_module("graph_render")
         var json = Python.import_module("json")
         _ = renderer.netron_render(json.loads(self.json()), render_type)
 
-    fn compile(inout self):
-        # 0. Sorting the graph
-        # The staticlly defined graph has an implicit topological sorted order because,
-        # each new operation is added the list of nodes after its dependencies have been calculated.
-        # This eliminates the need for explicit topological sorting.
-
-        # Possibilities:
-        # - 1. Graph layout transformation (graph rewrite)
-        #       - Layer pruning (removing nodes that have no effect - with common sub-tree identification)
-        #       - Eliminate redundant intermediate data copies
-        #       - Operator replacement (e.g. replacing (combination of) costly ops with more efficient ones)
-        #       - (exmple of graph rewrite: https://dl.acm.org/doi/pdf/10.1145/3453483.3454083  -  Table 4)
-        #       - Other intra-block optimizations: (e.g. data layout transformation BCHW -> BHWC, etc.)
-        # - 2. Operator fusion (combining ops without materializing intermediate results)
-        #       - Fusion plan exploration
-        #       - Fusion plan generation (with subsequent intra-block optimizations)
-        #       - (example fusion plan algorithm: https://dl.acm.org/doi/pdf/10.1145/3453483.3454083   -   Listing 1)
-        # - 3. Fusion Code generation (behaviour)
-        #       - Code generation for planned fusion blocks
-        #       - Other inter-block optimizations (e.g. data layout transformation BCHW -> BHWC, etc.)
-        # - 4. Auto-tuning (of vectorization-, parallelization-, tiling-, unrolling-parameters)
-        #       - (Might only work when memory is initialized)
-
-        # Other considerations:
-        # - Efficient Memory management:
-        #       - Memory reuse (in-place operations)
-        #       - Data layout from BCHW (batch, channel, height, width) to BHWC can lead to better utilization and efficiency
-        # - VJP, JVP (for automatic differentiation)
-
+    def compile(mut self):
         pass

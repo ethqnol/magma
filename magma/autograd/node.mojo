@@ -1,36 +1,34 @@
-from collections.optional import Optional
-from utils.variant import Variant
-
 from magma.autograd import Symbol
 from magma.autograd.ops import OP
 
 from .attributes import AttributeVector
 
 
-@value
-struct Node(CollectionElement, Stringable):
+struct Node(Copyable, Movable, Writable):
     var operator: OP
     var inputs: List[Symbol]
     var outputs: List[Symbol]
     var attributes: AttributeVector
 
-    fn __init__(
-        inout self,
+    def __init__(
+        out self,
         operator: OP,
-        inputs: List[Symbol],
-        outputs: List[Symbol],
+        var inputs: List[Symbol],
+        var outputs: List[Symbol],
         attributes: AttributeVector = AttributeVector(),
     ):
         self.operator = operator
-        self.inputs = inputs
-        self.outputs = outputs
+        self.inputs = inputs^
+        self.outputs = outputs^
         self.attributes = attributes
 
-    fn __str__(self) -> String:
-        return self.json()
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write(self.json())
 
-    fn json(self) -> String:
-        var s: String = '{"operator": "' + str(self.operator.name) + '", "inputs": ['
+    def json(self) -> String:
+        var s: String = (
+            '{"operator": "' + String(self.operator.name) + '", "inputs": ['
+        )
         for i in range(len(self.inputs)):
             s += self.inputs[i].json()
             if i < len(self.inputs) - 1:
