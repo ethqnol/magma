@@ -171,7 +171,9 @@ def create_attributes_and_constant_inputs(
     var attributes = List[PythonObject]()
     var inputs = List[PythonObject]()
 
-    def to_np_array(attr: Attribute) raises -> PythonObject:
+    def to_np_array(
+        attr: Attribute, np: PythonObject, onnx: PythonObject
+    ) raises -> PythonObject:
         if attr.type != AttributeType.INTS:
             raise Error("Attribute is not a shape")
 
@@ -189,37 +191,37 @@ def create_attributes_and_constant_inputs(
         if node.operator == OP.RESHAPE:
             if String(attr.name) == "shape":
                 var outputs = Python.list(
-                    t"{node.operator}_{attr.name}_{node_number}"
+                    String(t"{node.operator}_{attr.name}_{node_number}")
                 )
                 var temp_node = onnx.helper.make_node(
                     op_type="Constant",
                     inputs=Python.list(),
                     outputs=outputs,
-                    value=to_np_array(attr),
+                    value=to_np_array(attr, np, onnx),
                 )
                 inputs.append(temp_node)
         elif node.operator == OP.CLIP:
             if String(attr.name) == "min" or String(attr.name) == "max":
                 var outputs = Python.list(
-                    t"{node.operator}_{attr.name}_{node_number}"
+                    String(t"{node.operator}_{attr.name}_{node_number}")
                 )
                 var temp_node = onnx.helper.make_node(
                     op_type="Constant",
                     inputs=Python.list(),
                     outputs=outputs,
-                    value=to_np_array(attr),
+                    value=to_np_array(attr, np, onnx),
                 )
                 inputs.append(temp_node)
         elif node.operator == OP.SQUEEZE or node.operator == OP.UNSQUEEZE:
             if String(attr.name) == "dims":
                 var outputs = Python.list(
-                    t"{node.operator}_{attr.name}_{node_number}"
+                    String(t"{node.operator}_{attr.name}_{node_number}")
                 )
                 var temp_node = onnx.helper.make_node(
                     op_type="Constant",
                     inputs=Python.list(),
                     outputs=outputs,
-                    value=to_np_array(attr),
+                    value=to_np_array(attr, np, onnx),
                 )
                 inputs.append(temp_node)
         else:
@@ -265,7 +267,7 @@ def export_onnx_model(
         var op_type = make_onnx_operator_type(node.operator)
         var inputs = Python.list()
         var outputs = Python.list()
-        var name = t"{node.operator}_node{i}"
+        var name = String(t"{node.operator}_node{i}")
 
         for j in range(len(node.inputs)):
             inputs.append(String(node.inputs[j].name))
@@ -288,9 +290,9 @@ def export_onnx_model(
                 )
                 graph.value_info.append(onnx_output)
 
-        var attributes, inputs_constant = create_attributes_and_constant_inputs(
-            node, i
-        )
+        var attr_res = create_attributes_and_constant_inputs(node, i)
+        ref attributes = attr_res[0]
+        ref inputs_constant = attr_res[1]
         for j in range(len(inputs_constant)):
             inputs.append(inputs_constant[j].output[0])
             graph.node.append(inputs_constant[j])

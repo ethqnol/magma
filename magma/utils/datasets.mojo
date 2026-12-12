@@ -24,7 +24,7 @@ struct BostonHousing(Copyable, Movable):
         var raw_lines = s.split("\n")
         # Skip header (first line) and trailing empty line if present
         var end_idx = len(raw_lines)
-        if end_idx > 0 and len(raw_lines[end_idx - 1]) == 0:
+        if end_idx > 0 and raw_lines[end_idx - 1].byte_length() == 0:
             end_idx -= 1
         var N = end_idx - 1
 
@@ -61,7 +61,7 @@ struct MNIST(Copyable, Movable):
         var s = read_file(file_path)
         var raw_lines = s.split("\n")
         var end_idx = len(raw_lines)
-        if end_idx > 0 and len(raw_lines[end_idx - 1]) == 0:
+        if end_idx > 0 and raw_lines[end_idx - 1].byte_length() == 0:
             end_idx -= 1
         var N = end_idx - 1
 

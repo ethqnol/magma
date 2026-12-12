@@ -78,8 +78,7 @@ struct CONV2D:
         kernel: Tensor[dtype],
         bias: Tensor[dtype],
     ):
-        """Performs a 2D convolution on the input tensor using the kernel and bias.
-        """
+        """Perform 2D convolution on input tensor with kernel and bias."""
         comptime padding = attributes["padding"].or_else(
             Attribute("padding", IndexList[2](0, 0))
         ).to_static[2]()

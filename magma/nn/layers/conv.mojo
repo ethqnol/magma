@@ -11,9 +11,9 @@ def Conv2d(
     inputs: Symbol,
     out_channels: Int,
     kernel_size: IndexList[2],
-    padding: IndexList[2] = 0,
-    stride: IndexList[2] = 1,
-    dilation: IndexList[2] = 1,
+    padding: IndexList[2] = IndexList[2](0),
+    stride: IndexList[2] = IndexList[2](1),
+    dilation: IndexList[2] = IndexList[2](1),
 ) -> Symbol:
     """A 2D Convolution Layer."""
     var in_channels: Int = inputs.shape[1]

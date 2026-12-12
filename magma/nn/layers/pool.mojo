@@ -17,8 +17,8 @@ def MaxPool2d(
     inputs: Symbol,
     kernel_size: IndexList[2],
     stride: Optional[Int] = None,
-    padding: IndexList[2] = 0,
-    dilation: IndexList[2] = 1,
+    padding: IndexList[2] = IndexList[2](0),
+    dilation: IndexList[2] = IndexList[2](1),
 ) -> Symbol:
     """A 2D Max Pooling Layer."""
     var stride_temp = set_static_stride(kernel_size, stride)
@@ -30,8 +30,8 @@ def MaxPool2d(
     inputs: Symbol,
     kernel_size: IndexList[2],
     stride: IndexList[2],
-    padding: IndexList[2] = 0,
-    dilation: IndexList[2] = 1,
+    padding: IndexList[2] = IndexList[2](0),
+    dilation: IndexList[2] = IndexList[2](1),
 ) -> Symbol:
     """A 2D Max Pooling Layer."""
     return g.op(

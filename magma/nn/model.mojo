@@ -22,8 +22,7 @@ def dv_contains(dv: List[Symbol], symbol: Symbol) -> Bool:
 
 
 def n_inference_nodes(g: Graph) -> Optional[Int]:
-    """Calculate the index of the node up to which the forward pass should run.
-    """
+    """Return the last node index needed for forward inference."""
     for i in range(len(g.nodes) - 1, -1, -1):
         for j in range(len(g.nodes[i].outputs)):
             if dv_contains(g.outputs, g.nodes[i].outputs[j]):

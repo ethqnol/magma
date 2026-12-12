@@ -156,21 +156,21 @@ struct PerfMetrics(Copyable, Movable):
 
             if print_shape:
                 var shape_str = fit_string[15](
-                    t"<{value.node.outputs[0].shape}>"
+                    String(t"<{value.node.outputs[0].shape}>")
                 )
 
                 for j in range(1, len(value.node.outputs)):
                     shape_str += ", " + fit_string[15](
-                        t"<{value.node.outputs[j].shape}>"
+                        String(t"<{value.node.outputs[j].shape}>")
                     )
 
                 shape_str += fit_string[7](" = OP(") + fit_string[15](
-                    t"<{value.node.inputs[0].shape}>"
+                    String(t"<{value.node.inputs[0].shape}>")
                 )
 
                 for j in range(1, len(value.node.inputs)):
                     shape_str += ", " + fit_string[15](
-                        t"<{value.node.inputs[j].shape}>"
+                        String(t"<{value.node.inputs[j].shape}>")
                     )
 
                 shape_str += ")"
