@@ -1,21 +1,21 @@
-from basalt import dtype, nelts
-from basalt.autograd import Graph, Symbol, OP
-from basalt.autograd.ops.dynamics import CONCAT, SPLIT
-from basalt.nn import Model, Tensor, TensorShape
-from basalt.utils.tensorutils import fill
+from std.testing import TestSuite
+
+from magma import dtype, nelts
+from magma.autograd import Graph, OP, Symbol
+from magma.autograd.ops.dynamics import CONCAT, SPLIT
+from magma.nn import Model, Tensor, TensorShape
+from magma.utils.tensorutils import fill
 
 from tests import assert_tensors_equal, create_graph_concat, create_graph_split
 
 
-fn test_CONCAT_0() raises:
-    # default: dim = 0
-    # FORWARD
-    alias t1_shape = TensorShape(1, 2, 3)
-    alias t2_shape = TensorShape(1, 2, 3)
-    alias t3_shape = TensorShape(2, 2, 3)
-    var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
-    var t2: Tensor[dtype] = Tensor[dtype](t2_shape)
-    var t3: Tensor[dtype] = Tensor[dtype](t3_shape)
+def test_CONCAT_0() raises:
+    comptime t1_shape = TensorShape(1, 2, 3)
+    comptime t2_shape = TensorShape(1, 2, 3)
+    comptime t3_shape = TensorShape(2, 2, 3)
+    var t1 = Tensor[dtype](t1_shape)
+    var t2 = Tensor[dtype](t2_shape)
+    var t3 = Tensor[dtype](t3_shape)
     fill(t1, 5.0)
     fill(t2, 10.0)
     fill(t3, 15.0)
@@ -24,24 +24,23 @@ fn test_CONCAT_0() raises:
     for i in range(4):
         for j in range(2):
             for k in range(3):
-                if i < 1:  # i because dim = 0
+                if i < 1:
                     expected[i * 2 * 3 + j * 3 + k] = 5.0
                 elif i >= 1 and i < 2:
                     expected[i * 2 * 3 + j * 3 + k] = 10.0
                 else:
                     expected[i * 2 * 3 + j * 3 + k] = 15.0
 
-    alias graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=0)
+    comptime graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=0)
     var model = Model[graph]()
-    var res = model.forward(t1, t2, t3)
+    ref res = model.forward(t1, t2, t3)
     assert_tensors_equal["almost"](res, expected)
 
-    # BACKWARD
     var ug = Tensor[dtype](4, 2, 3)
     for i in range(4):
         for j in range(2):
             for k in range(3):
-                if i < 1:  # i because dim = 0
+                if i < 1:
                     ug[i * 2 * 3 + j * 3 + k] = 1.0
                 elif i >= 1 and i < 2:
                     ug[i * 2 * 3 + j * 3 + k] = 2.0
@@ -57,26 +56,27 @@ fn test_CONCAT_0() raises:
     fill(grad2_expected, 2.0)
     fill(grad3_expected, 3.0)
 
-    # Extracting the gradients
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[0]], grad1_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        grad1_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[1]], grad2_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[1])],
+        grad2_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[2]], grad3_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[2])],
+        grad3_expected,
     )
 
 
-fn test_CONCAT_1() raises:
-    # dim = 1
-    alias t1_shape = TensorShape(2, 2, 5)
-    alias t2_shape = TensorShape(2, 4, 5)
-    alias t3_shape = TensorShape(2, 1, 5)
-    var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
-    var t2: Tensor[dtype] = Tensor[dtype](t2_shape)
-    var t3: Tensor[dtype] = Tensor[dtype](t3_shape)
+def test_CONCAT_1() raises:
+    comptime t1_shape = TensorShape(2, 2, 5)
+    comptime t2_shape = TensorShape(2, 4, 5)
+    comptime t3_shape = TensorShape(2, 1, 5)
+    var t1 = Tensor[dtype](t1_shape)
+    var t2 = Tensor[dtype](t2_shape)
+    var t3 = Tensor[dtype](t3_shape)
     fill(t1, 5.0)
     fill(t2, 10.0)
     fill(t3, 15.0)
@@ -85,24 +85,23 @@ fn test_CONCAT_1() raises:
     for i in range(2):
         for j in range(7):
             for k in range(5):
-                if j < 2:  # j because dim = 1
+                if j < 2:
                     expected[i * 7 * 5 + j * 5 + k] = 5.0
                 elif j >= 2 and j < 6:
                     expected[i * 7 * 5 + j * 5 + k] = 10.0
                 else:
                     expected[i * 7 * 5 + j * 5 + k] = 15.0
 
-    alias graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=1)
+    comptime graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=1)
     var model = Model[graph]()
-    var res = model.forward(t1, t2, t3)
+    ref res = model.forward(t1, t2, t3)
     assert_tensors_equal["almost"](res, expected)
 
-    # BACKWARD
     var ug = Tensor[dtype](2, 7, 5)
     for i in range(2):
         for j in range(7):
             for k in range(5):
-                if j < 2:  # j because dim = 1
+                if j < 2:
                     ug[i * 7 * 5 + j * 5 + k] = 1.0
                 elif j >= 2 and j < 6:
                     ug[i * 7 * 5 + j * 5 + k] = 2.0
@@ -118,26 +117,27 @@ fn test_CONCAT_1() raises:
     fill(grad2_expected, 2.0)
     fill(grad3_expected, 3.0)
 
-    # Extracting the gradients
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[0]], grad1_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        grad1_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[1]], grad2_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[1])],
+        grad2_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[2]], grad3_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[2])],
+        grad3_expected,
     )
 
 
-fn test_CONCAT_2() raises:
-    # dim = 2
-    alias t1_shape = TensorShape(2, 3, 1)
-    alias t2_shape = TensorShape(2, 3, 2)
-    alias t3_shape = TensorShape(2, 3, 3)
-    var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
-    var t2: Tensor[dtype] = Tensor[dtype](t2_shape)
-    var t3: Tensor[dtype] = Tensor[dtype](t3_shape)
+def test_CONCAT_2() raises:
+    comptime t1_shape = TensorShape(2, 3, 1)
+    comptime t2_shape = TensorShape(2, 3, 2)
+    comptime t3_shape = TensorShape(2, 3, 3)
+    var t1 = Tensor[dtype](t1_shape)
+    var t2 = Tensor[dtype](t2_shape)
+    var t3 = Tensor[dtype](t3_shape)
     fill(t1, 5.0)
     fill(t2, 10.0)
     fill(t3, 15.0)
@@ -146,24 +146,23 @@ fn test_CONCAT_2() raises:
     for i in range(2):
         for j in range(3):
             for k in range(6):
-                if k < 1:  # k because dim = 2
+                if k < 1:
                     expected[i * 3 * 6 + j * 6 + k] = 5.0
                 elif k >= 1 and k < 3:
                     expected[i * 3 * 6 + j * 6 + k] = 10.0
                 else:
                     expected[i * 3 * 6 + j * 6 + k] = 15.0
 
-    alias graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=2)
+    comptime graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=2)
     var model = Model[graph]()
-    var res = model.forward(t1, t2, t3)
+    ref res = model.forward(t1, t2, t3)
     assert_tensors_equal["almost"](res, expected)
 
-    # BACKWARD
     var ug = Tensor[dtype](2, 3, 6)
     for i in range(2):
         for j in range(3):
             for k in range(6):
-                if k < 1:  # k because dim = 2
+                if k < 1:
                     ug[i * 3 * 6 + j * 6 + k] = 1.0
                 elif k >= 1 and k < 3:
                     ug[i * 3 * 6 + j * 6 + k] = 2.0
@@ -180,21 +179,24 @@ fn test_CONCAT_2() raises:
     fill(grad3_expected, 3.0)
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[0]], grad1_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        grad1_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[1]], grad2_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[1])],
+        grad2_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[2]], grad3_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[2])],
+        grad3_expected,
     )
 
 
-fn test_SPLIT_0() raises:
-    alias t_shape = TensorShape(4, 5, 6)
-    alias sections = List[Int](1, 2, 1)
+def test_SPLIT_0() raises:
+    comptime t_shape = TensorShape(4, 5, 6)
+    comptime sections: List[Int] = [1, 2, 1]
 
-    var t: Tensor[dtype] = Tensor[dtype](t_shape)
+    var t = Tensor[dtype](t_shape)
     for i in range(4):
         for j in range(5):
             for k in range(6):
@@ -212,7 +214,7 @@ fn test_SPLIT_0() raises:
     fill(expected2, 10.0)
     fill(expected3, 15.0)
 
-    alias graph = create_graph_split(t_shape, sections, dim=0)
+    comptime graph = create_graph_split(t_shape, sections, dim=0)
     var model = Model[graph]()
     var results = model.inference(t)
 
@@ -220,7 +222,6 @@ fn test_SPLIT_0() raises:
     assert_tensors_equal["almost"](results[1], expected2)
     assert_tensors_equal["almost"](results[2], expected3)
 
-    # BACKWARD
     var ug1 = Tensor[dtype](1, 5, 6)
     var ug2 = Tensor[dtype](2, 5, 6)
     var ug3 = Tensor[dtype](1, 5, 6)
@@ -242,15 +243,16 @@ fn test_SPLIT_0() raises:
                     grad_expected[i * 5 * 6 + j * 6 + k] = 3.0
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[0]], grad_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        grad_expected,
     )
 
 
-fn test_SPLIT_1() raises:
-    alias t_shape = TensorShape(4, 5, 6)
-    alias sections = List[Int](1, 3, 1)
+def test_SPLIT_1() raises:
+    comptime t_shape = TensorShape(4, 5, 6)
+    comptime sections: List[Int] = [1, 3, 1]
 
-    var t: Tensor[dtype] = Tensor[dtype](t_shape)
+    var t = Tensor[dtype](t_shape)
     for i in range(4):
         for j in range(5):
             for k in range(6):
@@ -268,7 +270,7 @@ fn test_SPLIT_1() raises:
     fill(expected2, 10.0)
     fill(expected3, 15.0)
 
-    alias graph = create_graph_split(t_shape, sections, dim=1)
+    comptime graph = create_graph_split(t_shape, sections, dim=1)
     var model = Model[graph]()
     var results = model.inference(t)
 
@@ -276,7 +278,6 @@ fn test_SPLIT_1() raises:
     assert_tensors_equal["almost"](results[1], expected2)
     assert_tensors_equal["almost"](results[2], expected3)
 
-    # BACKWARD
     var ug1 = Tensor[dtype](4, 1, 6)
     var ug2 = Tensor[dtype](4, 3, 6)
     var ug3 = Tensor[dtype](4, 1, 6)
@@ -298,15 +299,16 @@ fn test_SPLIT_1() raises:
                     grad_expected[i * 5 * 6 + j * 6 + k] = 3.0
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[0]], grad_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        grad_expected,
     )
 
 
-fn test_SPLIT_2() raises:
-    alias t_shape = TensorShape(4, 5, 6)
-    alias sections = List[Int](1, 4, 1)
+def test_SPLIT_2() raises:
+    comptime t_shape = TensorShape(4, 5, 6)
+    comptime sections: List[Int] = [1, 4, 1]
 
-    var t: Tensor[dtype] = Tensor[dtype](t_shape)
+    var t = Tensor[dtype](t_shape)
     for i in range(4):
         for j in range(5):
             for k in range(6):
@@ -324,7 +326,7 @@ fn test_SPLIT_2() raises:
     fill(expected2, 10.0)
     fill(expected3, 15.0)
 
-    alias graph = create_graph_split(t_shape, sections, dim=2)
+    comptime graph = create_graph_split(t_shape, sections, dim=2)
     var model = Model[graph]()
     var results = model.inference(t)
 
@@ -332,7 +334,6 @@ fn test_SPLIT_2() raises:
     assert_tensors_equal["almost"](results[1], expected2)
     assert_tensors_equal["almost"](results[2], expected3)
 
-    # BACKWARD
     var ug1 = Tensor[dtype](4, 5, 1)
     var ug2 = Tensor[dtype](4, 5, 4)
     var ug3 = Tensor[dtype](4, 5, 1)
@@ -354,19 +355,10 @@ fn test_SPLIT_2() raises:
                     grad_expected[i * 5 * 6 + j * 6 + k] = 3.0
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[graph.nodes[0].inputs[0]], grad_expected
+        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        grad_expected,
     )
 
 
-fn main():
-    try:
-        test_CONCAT_0()
-        test_CONCAT_1()
-        test_CONCAT_2()
-        test_SPLIT_0()
-        test_SPLIT_1()
-        test_SPLIT_2()
-    except e:
-        print("[ERROR] Error in dynamic ops")
-        print(e)
-        return
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

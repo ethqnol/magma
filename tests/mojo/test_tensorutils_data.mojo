@@ -1,63 +1,63 @@
-from basalt import dtype, nelts
-from basalt.nn import Tensor, TensorShape
-from basalt.utils.tensorutils import fill, elwise_op, accumulate_op
-from basalt.utils.math_util import add
+from magma import dtype, nelts
+from magma.nn import Tensor, TensorShape
+from magma.utils.tensorutils import fill, elwise_op, accumulate_op
+from magma.utils.math_util import add
 
-from utils.index import IndexList
+from std.utils.index import IndexList
 
 
-fn generate_tensor(*shape: Int) -> Tensor[dtype]:
+def generate_tensor(*shape: Int) -> Tensor[dtype]:
     var A = Tensor[dtype](shape)
     var size = A.num_elements()
     for i in range(size):
-        A[i] = i + 1
-    return A ^
+        A[i] = Scalar[dtype](i + 1)
+    return A^
 
 
-fn generate_expected_tensor[
+def generate_expected_tensor[
     size: Int
 ](data: IndexList[size], *shape: Int) -> Tensor[dtype]:
     var A = Tensor[dtype](shape)
     for i in range(size):
-        A[i] = data[i]
-    return A ^
+        A[i] = Scalar[dtype](data[i])
+    return A^
 
 
-struct TransposeData:
+struct TransposeData(Copyable, Movable):
     var A: Tensor[dtype]
     var expected: Tensor[dtype]
-    var transpose_dims: VariadicList[Int]
+    var transpose_dims: List[Int]
 
-    fn __init__(
-        inout self,
-        A: Tensor[dtype],
-        expected: Tensor[dtype],
-        transpose_dims: VariadicList[Int],
+    def __init__(
+        out self,
+        var A: Tensor[dtype],
+        var expected: Tensor[dtype],
+        var transpose_dims: List[Int],
     ):
-        self.A = A
-        self.expected = expected
-        self.transpose_dims = transpose_dims
+        self.A = A^
+        self.expected = expected^
+        self.transpose_dims = transpose_dims^
 
     @staticmethod
-    fn generate_1_2dim_test_case() -> TransposeData:
+    def generate_1_2dim_test_case() -> TransposeData:
         var A = generate_tensor(2, 3)
         var expected = IndexList[6](1, 4, 2, 5, 3, 6)
-        var tranpose_dims = VariadicList[Int](1, 0)
+        var tranpose_dims: List[Int] = [1, 0]
         var B = generate_expected_tensor(expected, 3, 2)
 
-        return TransposeData(A, B, tranpose_dims)
+        return TransposeData(A^, B^, tranpose_dims^)
 
     @staticmethod
-    fn generate_2_2dim_test_case() -> TransposeData:
+    def generate_2_2dim_test_case() -> TransposeData:
         var A = generate_tensor(2, 3, 2)
         var expected = IndexList[12](1, 7, 3, 9, 5, 11, 2, 8, 4, 10, 6, 12)
-        var tranpose_dims = VariadicList[Int](2, 1, 0)
+        var tranpose_dims: List[Int] = [2, 1, 0]
         var B = generate_expected_tensor(expected, 2, 3, 2)
 
-        return TransposeData(A, B, tranpose_dims)
+        return TransposeData(A^, B^, tranpose_dims^)
 
     @staticmethod
-    fn generate_3_2dim_test_case() -> TransposeData:
+    def generate_3_2dim_test_case() -> TransposeData:
         var A = generate_tensor(2, 3, 2, 3)
         var expected = IndexList[36](
             1,
@@ -97,13 +97,13 @@ struct TransposeData:
             35,
             36,
         )
-        var tranpose_dims = VariadicList[Int](0, 2, 1, 3)
+        var tranpose_dims: List[Int] = [0, 2, 1, 3]
         var B = generate_expected_tensor(expected, 2, 2, 3, 3)
 
-        return TransposeData(A, B, tranpose_dims)
+        return TransposeData(A^, B^, tranpose_dims^)
 
     @staticmethod
-    fn generate_4_2dim_test_case() -> TransposeData:
+    def generate_4_2dim_test_case() -> TransposeData:
         var A = generate_tensor(3, 2, 3, 2, 3)
         var expected = IndexList[108](
             1,
@@ -215,13 +215,13 @@ struct TransposeData:
             107,
             108,
         )
-        var tranpose_dims = VariadicList[Int](0, 3, 2, 1, 4)
+        var tranpose_dims: List[Int] = [0, 3, 2, 1, 4]
         var B = generate_expected_tensor(expected, 3, 2, 3, 2, 3)
 
-        return TransposeData(A, B, tranpose_dims)
+        return TransposeData(A^, B^, tranpose_dims^)
 
     @staticmethod
-    fn generate_1_alldim_test_case() -> TransposeData:
+    def generate_1_alldim_test_case() -> TransposeData:
         var A = generate_tensor(2, 3, 2, 3)
         var expected = IndexList[36](
             1,
@@ -261,13 +261,13 @@ struct TransposeData:
             33,
             36,
         )
-        var tranpose_dims = VariadicList[Int](1, 0, 3, 2)
+        var tranpose_dims: List[Int] = [1, 0, 3, 2]
         var B = generate_expected_tensor(expected, 3, 2, 3, 2)
 
-        return TransposeData(A, B, tranpose_dims)
+        return TransposeData(A^, B^, tranpose_dims^)
 
     @staticmethod
-    fn generate_2_alldim_test_case() -> TransposeData:
+    def generate_2_alldim_test_case() -> TransposeData:
         var A = generate_tensor(2, 3, 4)
         var expected = IndexList[24](
             1,
@@ -296,13 +296,13 @@ struct TransposeData:
             24,
         )
 
-        var tranpose_dims = VariadicList[Int](1, 2, 0)
+        var tranpose_dims: List[Int] = [1, 2, 0]
         var B = generate_expected_tensor(expected, 3, 4, 2)
 
-        return TransposeData(A, B, tranpose_dims)
+        return TransposeData(A^, B^, tranpose_dims^)
 
     @staticmethod
-    fn generate_1_transpose_test_case() -> TransposeData:
+    def generate_1_transpose_test_case() -> TransposeData:
         var A = generate_tensor(2, 3, 2, 3)
         var expected = IndexList[36](
             1,
@@ -342,29 +342,29 @@ struct TransposeData:
             18,
             36,
         )
-        var tranpose_dims = VariadicList[Int](3, 2, 1, 0)
+        var tranpose_dims: List[Int] = [3, 2, 1, 0]
         var B = generate_expected_tensor(expected, 3, 2, 3, 2)
 
-        return TransposeData(A, B, tranpose_dims)
+        return TransposeData(A^, B^, tranpose_dims^)
 
 
-struct PaddingData:
+struct PaddingData(Copyable, Movable):
     var A: Tensor[dtype]
     var expected: Tensor[dtype]
     var pad_with: List[Int]
 
-    fn __init__(
-        inout self,
-        A: Tensor[dtype],
-        expected: Tensor[dtype],
-        pad_with: List[Int],
+    def __init__(
+        out self,
+        var A: Tensor[dtype],
+        var expected: Tensor[dtype],
+        var pad_with: List[Int],
     ):
-        self.A = A
-        self.expected = expected
-        self.pad_with = pad_with
+        self.A = A^
+        self.expected = expected^
+        self.pad_with = pad_with^
 
     @staticmethod
-    fn generate_1d_test_case_after() -> PaddingData:
+    def generate_1d_test_case_after() -> PaddingData:
         var A = generate_tensor(2)
 
         var expected = IndexList[4](1, 2, 0, 0)
@@ -374,10 +374,10 @@ struct PaddingData:
 
         var B = generate_expected_tensor(expected, 4)
 
-        return PaddingData(A, B, pad_with)
+        return PaddingData(A^, B^, pad_with^)
 
     @staticmethod
-    fn generate_1d_test_case_before_after() -> PaddingData:
+    def generate_1d_test_case_before_after() -> PaddingData:
         var A = generate_tensor(3)
 
         var expected = IndexList[6](0, 0, 1, 2, 3, 0)
@@ -387,10 +387,10 @@ struct PaddingData:
 
         var B = generate_expected_tensor(expected, 6)
 
-        return PaddingData(A, B, pad_with)
+        return PaddingData(A^, B^, pad_with^)
 
     @staticmethod
-    fn generate_2d_test_case() -> PaddingData:
+    def generate_2d_test_case() -> PaddingData:
         var A = generate_tensor(2, 2)
 
         var expected = IndexList[45](
@@ -448,10 +448,10 @@ struct PaddingData:
 
         var B = generate_expected_tensor[45](expected, 5, 9)
 
-        return PaddingData(A, B, pad_with)
+        return PaddingData(A^, B^, pad_with^)
 
     @staticmethod
-    fn generate_3d_test_case_simple() -> PaddingData:
+    def generate_3d_test_case_simple() -> PaddingData:
         var A = generate_tensor(2, 2, 2)
 
         var expected = IndexList[16](
@@ -467,10 +467,10 @@ struct PaddingData:
 
         var B = generate_expected_tensor[16](expected, 2, 4, 2)
 
-        return PaddingData(A, B, pad_with)
+        return PaddingData(A^, B^, pad_with^)
 
     @staticmethod
-    fn generate_3d_test_case() -> PaddingData:
+    def generate_3d_test_case() -> PaddingData:
         var A = generate_tensor(1, 2, 3)
 
         var expected = IndexList[45](
@@ -530,10 +530,10 @@ struct PaddingData:
 
         var B = generate_expected_tensor[45](expected, 3, 3, 5)
 
-        return PaddingData(A, B, pad_with)
+        return PaddingData(A^, B^, pad_with^)
 
     @staticmethod
-    fn generate_4d_test_case() -> PaddingData:
+    def generate_4d_test_case() -> PaddingData:
         var A = generate_tensor(2, 2, 2, 2)
 
         var expected = IndexList[81](
@@ -632,32 +632,32 @@ struct PaddingData:
 
         var B = generate_expected_tensor[81](expected, 3, 3, 3, 3)
 
-        return PaddingData(A, B, pad_with)
+        return PaddingData(A^, B^, pad_with^)
 
 
-struct SumMeanStdData:
+struct SumMeanStdData(Copyable, Movable):
     var A: Tensor[dtype]
     var axis: Int
     var expected_sum: Tensor[dtype]
     var expected_mean: Tensor[dtype]
     var expected_std: Tensor[dtype]
 
-    fn __init__(
-        inout self,
-        A: Tensor[dtype],
+    def __init__(
+        out self,
+        var A: Tensor[dtype],
         axis: Int,
-        expected_sum: Tensor[dtype],
-        expected_mean: Tensor[dtype],
-        expected_std: Tensor[dtype],
+        var expected_sum: Tensor[dtype],
+        var expected_mean: Tensor[dtype],
+        var expected_std: Tensor[dtype],
     ):
-        self.A = A
+        self.A = A^
         self.axis = axis
-        self.expected_sum = expected_sum
-        self.expected_mean = expected_mean
-        self.expected_std = expected_std
+        self.expected_sum = expected_sum^
+        self.expected_mean = expected_mean^
+        self.expected_std = expected_std^
 
     @staticmethod
-    fn generate_3d_axis_0() -> SumMeanStdData:
+    def generate_3d_axis_0() -> SumMeanStdData:
         var A = generate_tensor(3, 4, 5)
         var axis = 0
 
@@ -713,10 +713,10 @@ struct SumMeanStdData:
         var B = generate_expected_tensor[20](expected_sum, 1, 4, 5)
         var C = generate_expected_tensor[20](expected_mean, 1, 4, 5)
 
-        return SumMeanStdData(A, axis, B, C, expected_std)
+        return SumMeanStdData(A^, axis, B^, C^, expected_std^)
 
     @staticmethod
-    fn generate_3d_axis_1() -> SumMeanStdData:
+    def generate_3d_axis_1() -> SumMeanStdData:
         var A = generate_tensor(3, 4, 5)
         var axis = 1
 
@@ -763,10 +763,10 @@ struct SumMeanStdData:
         var C = generate_expected_tensor[15](expected_mean, 3, 1, 5)
         accumulate_op[add](C, 0.5)
 
-        return SumMeanStdData(A, axis, B, C, expected_std)
+        return SumMeanStdData(A^, axis, B^, C^, expected_std^)
 
     @staticmethod
-    fn generate_3d_axis_2() -> SumMeanStdData:
+    def generate_3d_axis_2() -> SumMeanStdData:
         var A = generate_tensor(3, 4, 5)
         var axis = 2
 
@@ -806,4 +806,4 @@ struct SumMeanStdData:
         var B = generate_expected_tensor[12](expected_sum, 3, 4, 1)
         var C = generate_expected_tensor[12](expected_mean, 3, 4, 1)
 
-        return SumMeanStdData(A, axis, B, C, expected_std)
+        return SumMeanStdData(A^, axis, B^, C^, expected_std^)

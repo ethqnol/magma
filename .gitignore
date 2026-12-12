@@ -1,7 +1,7 @@
 .venv
 __pycache__
 
-basalt.📦
+magma.📦
 
 examples/data/mnist_test.csv
 examples/data/mnist_train.csv
@@ -13,8 +13,11 @@ Makefile
 ./temp
 flamegraph.svg
 
-.magic
+.pixi
+.agents/
+skills-lock.json
 
 examples/data/yolov8n.onnx
 
 *.DS_Store
+.agents/

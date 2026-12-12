@@ -1,0 +1,165 @@
+from std.algorithm.functional import vectorize
+from std.math import sqrt
+from max.algorithm import parallelize
+
+from magma import Graph, Symbol, Tensor, TensorShape, dtype
+from magma.utils.collection import Collection
+
+from .model import Parameters
+
+
+def get_trainable_parameters(g: Graph) -> List[Symbol]:
+    """Get all symbols of trainable parameters."""
+    var trainable_parameters = List[Symbol]()
+
+    for i in range(len(g.params)):
+        if g.params.symbols[i].trainable:
+            trainable_parameters.append(g.params.symbols[i])
+
+    return trainable_parameters^
+
+
+struct Adam[
+    origin: MutOrigin,
+    //,
+    g: Graph,
+    trainable_parameters: List[Symbol] = get_trainable_parameters(g),
+](Copyable, Movable):
+    var parameters: MutPointer[Parameters, Self.origin]
+
+    var lr: Scalar[dtype]
+    var beta1: Scalar[dtype]
+    var beta2: Scalar[dtype]
+    var epsilon: Scalar[dtype]
+    var iter: Int
+
+    var rms_grads: Collection
+    var momentum_grads: Collection
+
+    def __init__(
+        out self,
+        ref[Self.origin] parameters: Parameters,
+        lr: Scalar[dtype] = 0.001,
+        beta1: Scalar[dtype] = 0.9,
+        beta2: Scalar[dtype] = 0.999,
+        epsilon: Scalar[dtype] = 1e-8,
+    ):
+        self.parameters = Pointer(to=parameters)
+
+        self.lr = lr
+        self.beta1 = beta1
+        self.beta2 = beta2
+        self.epsilon = epsilon
+        self.iter = 0
+
+        self.rms_grads = Collection(
+            capacity=comptime (len(Self.trainable_parameters))
+        )
+        self.momentum_grads = Collection(
+            capacity=comptime (len(Self.trainable_parameters))
+        )
+
+        self.allocate_rms_and_momentum()
+
+    def zero_grad(mut self):
+        """Set all gradients to zero."""
+        self.parameters[].grads.set_zero()
+
+    def step(mut self):
+        """Update model parameters."""
+        self.iter += 1
+
+        var lr = self.lr
+        var beta1 = self.beta1
+        var beta2 = self.beta2
+        var eps = self.epsilon
+        var iter_count = self.iter
+
+        var trainable_params = materialize[Self.trainable_parameters]()
+        var tp_ptr = trainable_params.unsafe_ptr()
+
+        var mom_col_ptr = self.momentum_grads.data.unsafe_ptr()
+        var rms_col_ptr = self.rms_grads.data.unsafe_ptr()
+        var grad_col_ptr = self.parameters[].grads.data.unsafe_ptr()
+        var param_col_ptr = self.parameters[].tensors.data.unsafe_ptr()
+
+        var mom_ptr_ref = Pointer(to=self.momentum_grads)
+        var rms_ptr_ref = Pointer(to=self.rms_grads)
+        var grad_ptr_ref = Pointer(to=self.parameters[].grads)
+        var param_ptr_ref = Pointer(to=self.parameters[].tensors)
+
+        def p_step(
+            i: Int,
+        ) {
+            imm tp_ptr,
+            imm mom_col_ptr,
+            imm rms_col_ptr,
+            imm grad_col_ptr,
+            imm param_col_ptr,
+            imm mom_ptr_ref,
+            imm rms_ptr_ref,
+            imm grad_ptr_ref,
+            imm param_ptr_ref,
+            imm lr,
+            imm beta1,
+            imm beta2,
+            imm eps,
+            imm iter_count,
+        }:
+            var param = tp_ptr[unsafe_offset=i]
+            var mom_idx = mom_ptr_ref[].get_index(param.name)
+            var rms_idx = rms_ptr_ref[].get_index(param.name)
+            var grad_idx = grad_ptr_ref[].get_index(param.name)
+            var param_idx = param_ptr_ref[].get_index(param.name)
+
+            var m_data = mom_col_ptr.unsafe_offset(mom_idx)[].data()
+            var r_data = rms_col_ptr.unsafe_offset(rms_idx)[].data()
+            var g_data = grad_col_ptr.unsafe_offset(grad_idx)[].data()
+            var p_data = param_col_ptr.unsafe_offset(param_idx)[].data()
+
+            def v_step[
+                w: Int
+            ](
+                j: Int,
+            ) {
+                imm m_data,
+                imm r_data,
+                imm g_data,
+                imm p_data,
+                imm lr,
+                imm beta1,
+                imm beta2,
+                imm eps,
+                imm iter_count,
+            }:
+                var momentum_grads = m_data.unsafe_load[width=w](j)
+                var rms_grads = r_data.unsafe_load[width=w](j)
+                var grads = g_data.unsafe_load[width=w](j)
+                var params = p_data.unsafe_load[width=w](j)
+
+                momentum_grads = beta1 * momentum_grads + (1 - beta1) * grads
+                m_data.unsafe_store(j, momentum_grads)
+
+                momentum_grads = momentum_grads / (1 - beta1**iter_count)
+
+                rms_grads = beta2 * rms_grads + (1 - beta2) * grads * grads
+                r_data.unsafe_store(j, rms_grads)
+
+                rms_grads = rms_grads / (1 - beta2**iter_count)
+
+                params = params - lr * (
+                    momentum_grads / (sqrt(rms_grads) + eps)
+                )
+                p_data.unsafe_store(j, params)
+
+            vectorize[1](param.shape.num_elements(), v_step)
+
+        parallelize(p_step, len(trainable_params))
+        _ = trainable_params^
+
+    def allocate_rms_and_momentum(mut self):
+        var trainable_params = materialize[Self.trainable_parameters]()
+        for i in range(len(trainable_params)):
+            var param = trainable_params[i]
+            self.rms_grads.append(Tensor[dtype](param.shape), param)
+            self.momentum_grads.append(Tensor[dtype](param.shape), param)

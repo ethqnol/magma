@@ -1,33 +1,33 @@
-from random import rand
-from testing import assert_equal, assert_almost_equal
-from math import sqrt, exp
+from std.math import exp, sqrt
+from std.random import rand
+from std.testing import TestSuite, assert_almost_equal, assert_equal
+from std.utils.index import IndexList
 
-from utils.index import IndexList
-
-from basalt import dtype, nelts
-from basalt.autograd.ops.matmul import dot
-from basalt.utils.tensorutils import (
-    fill,
-    elwise_transform,
-    elwise_pow,
-    elwise_op,
-    broadcast_shapes,
-    broadcast_elwise_op,
-    get_reduce_shape,
+from magma import dtype, nelts
+from magma.autograd.ops.matmul import dot
+from magma.nn import Tensor, TensorShape
+from magma.utils.math_util import add, div, mul, round_simd, sub
+from magma.utils.tensorutils import (
     accumulate_grad,
-    tsum,
-    tmean,
-    tstd,
+    broadcast_elwise_op,
+    broadcast_shapes,
+    elwise_op,
+    elwise_pow,
+    elwise_transform,
+    fill,
+    get_reduce_shape,
     tmax,
+    tmean,
     transpose,
+    tstd,
+    tsum,
 )
-from basalt.nn import Tensor, TensorShape
-from basalt.utils.math_util import add, sub, mul, div, round_simd
 
 from tests import assert_tensors_equal
+from test_tensorutils_data import SumMeanStdData, TransposeData
 
 
-fn test_zero() raises:
+def test_zero() raises:
     var A = Tensor[dtype](2, 3)
     var B = Tensor[dtype](2, 3)
     rand[dtype](B.data(), B.num_elements())
@@ -35,7 +35,7 @@ fn test_zero() raises:
     assert_tensors_equal(A, B)
 
 
-fn test_fill() raises:
+def test_fill() raises:
     var A = Tensor[dtype](2, 3)
     var B = Tensor[dtype](2, 3)
     for i in range(A.num_elements()):
@@ -44,9 +44,9 @@ fn test_fill() raises:
     assert_tensors_equal(A, B)
 
 
-fn test_dot() raises:
-    alias a_shape = TensorShape(2, 3)
-    alias b_shape = TensorShape(3, 2)
+def test_dot() raises:
+    comptime a_shape = TensorShape(2, 3)
+    comptime b_shape = TensorShape(3, 2)
     var A = Tensor[dtype](a_shape)
     var B = Tensor[dtype](b_shape)
     fill(A, 1.0)
@@ -65,14 +65,14 @@ fn test_dot() raises:
     assert_tensors_equal(D, D_expected)
 
 
-fn test_elwise_transform() raises:
+def test_elwise_transform() raises:
     var A = Tensor[dtype](2, 10)
     var B = Tensor[dtype](2, 10)
     var C = Tensor[dtype](2, 10)
     var D = Tensor[dtype](2, 10)
     fill(A, 4)
     fill(B, 2)
-    fill(C, exp(SIMD[dtype, 1](2.0)))
+    fill(C, exp(Scalar[dtype](2.0)))
     fill(D, 7)
 
     var A_res = Tensor[dtype](2, 10)
@@ -88,21 +88,21 @@ fn test_elwise_transform() raises:
     assert_tensors_equal(C_res, D)
 
 
-fn test_elwise_pow() raises:
+def test_elwise_pow() raises:
     var A = Tensor[dtype](1, 10)
     var B = Tensor[dtype](1, 10)
     for i in range(10):
-        A[i] = i
-        B[i] = i**2
+        A[i] = Scalar[dtype](i)
+        B[i] = Scalar[dtype](i**2)
 
     var A_res = Tensor[dtype](1, 10)
     elwise_pow(A_res, A, 2)
     assert_tensors_equal(A_res, B)
 
 
-fn test_elwise_tensor_tensor() raises:
-    alias t1_shape = TensorShape(2, 10)
-    alias t2_shape = TensorShape(2, 10)
+def test_elwise_tensor_tensor() raises:
+    comptime t1_shape = TensorShape(2, 10)
+    comptime t2_shape = TensorShape(2, 10)
     var t1 = Tensor[dtype](t1_shape)
     var t2 = Tensor[dtype](t2_shape)
     fill(t1, 3.0)
@@ -132,7 +132,7 @@ fn test_elwise_tensor_tensor() raises:
     assert_tensors_equal(result4, result4_expected)
 
 
-fn test_elwise_tensor_scalar() raises:
+def test_elwise_tensor_scalar() raises:
     var a: Scalar[dtype] = 2.0
     var t1 = Tensor[dtype](2, 10)
     fill(t1, 1.0)
@@ -162,66 +162,60 @@ fn test_elwise_tensor_scalar() raises:
     assert_tensors_equal(result, result5_expected)
 
 
-fn test_elwise_broadcast_tensor() raises:
-    alias t1_shape = TensorShape(2, 3, 4)
-    alias t2_shape = TensorShape(5, 2, 1, 4)
-    alias res_shape = broadcast_shapes(t1_shape, t2_shape)
+def test_elwise_broadcast_tensor() raises:
+    comptime t1_shape = TensorShape(2, 3, 4)
+    comptime t2_shape = TensorShape(5, 2, 1, 4)
+    comptime res_shape = broadcast_shapes(t1_shape, t2_shape)
     var t1 = Tensor[dtype](t1_shape)
     var t2 = Tensor[dtype](t2_shape)
 
     fill(t1, 3.0)
     for i in range(40):
-        t2[i] = i + 1
+        t2[i] = Scalar[dtype](i + 1)
 
     var result1 = Tensor[dtype](res_shape)
     elwise_op[t1_shape, t2_shape, add](result1, t1, t2)
     var result1_expected = Tensor[dtype](5, 2, 3, 4)
-    # fill expected tensor
     for i in range(40):
         for j in range(3):
             var index = (i % 4) + ((i // 4) * 12) + j * 4
-            result1_expected[index] = Float32(3.0) + (i + 1)
+            result1_expected[index] = Float32(3.0) + Float32(i + 1)
     assert_tensors_equal(result1, result1_expected)
 
 
-from test_tensorutils_data import SumMeanStdData
-
-
-fn test_sum_mean_std() raises:
+def test_sum_mean_std() raises:
     var t = Tensor[dtype](2, 10)
     var s = 0
     for i in range(20):
-        t[i] = i + 1
+        t[i] = Scalar[dtype](i + 1)
         s += i + 1
 
-    # Not specifying the axis takes all elements regardless of the shape
     var tensor_sum = tsum(t)
-    assert_equal(tensor_sum, s)
+    assert_equal(tensor_sum, Scalar[dtype](s))
 
     var tensor_mean = tmean(t)
-    assert_equal(tensor_mean, Float32(s) / 20)
+    assert_equal(tensor_mean, Float32(s) / 20.0)
 
     var tensor_std = tstd(t)
     var expected_std: Scalar[dtype] = 0
     for i in range(20):
-        expected_std += (i + 1 - tensor_mean) ** 2
-    expected_std = sqrt(expected_std / 20)
+        expected_std += (Scalar[dtype](i + 1) - tensor_mean) ** 2
+    expected_std = sqrt(expected_std / 20.0)
     assert_equal(tensor_std, expected_std)
 
-    # When specifying the axis you can sum across batches
     # Axis 0
     var batch_sum_0 = Tensor[dtype](get_reduce_shape(t.shape(), axis=0))
     tsum(batch_sum_0, t, axis=0)
     var expected_batch_sum_0 = Tensor[dtype](1, 10)
     for i in range(10):
-        expected_batch_sum_0[i] = (i + 1) + (i + 1 + 10)
+        expected_batch_sum_0[i] = Scalar[dtype]((i + 1) + (i + 1 + 10))
     assert_tensors_equal(batch_sum_0, expected_batch_sum_0)
 
     var batch_mean_0 = Tensor[dtype](get_reduce_shape(t.shape(), axis=0))
     tmean(batch_mean_0, t, axis=0)
     var expected_batch_mean_0 = Tensor[dtype](1, 10)
     for i in range(10):
-        expected_batch_mean_0[i] = expected_batch_sum_0[i] / 2
+        expected_batch_mean_0[i] = expected_batch_sum_0[i] / 2.0
     assert_tensors_equal(batch_mean_0, expected_batch_mean_0)
 
     var batch_std_0 = Tensor[dtype](get_reduce_shape(t.shape(), axis=0))
@@ -241,8 +235,8 @@ fn test_sum_mean_std() raises:
     var batch_mean_1 = Tensor[dtype](get_reduce_shape(t.shape(), axis=1))
     tmean(batch_mean_1, t, axis=1)
     var expected_batch_mean_1 = Tensor[dtype](2, 1)
-    expected_batch_mean_1[0] = expected_batch_sum_1[0] / 10
-    expected_batch_mean_1[1] = expected_batch_sum_1[1] / 10
+    expected_batch_mean_1[0] = expected_batch_sum_1[0] / 10.0
+    expected_batch_mean_1[1] = expected_batch_sum_1[1] / 10.0
     assert_tensors_equal(batch_mean_1, expected_batch_mean_1)
 
     var batch_std_1 = Tensor[dtype](get_reduce_shape(t.shape(), axis=1))
@@ -252,28 +246,26 @@ fn test_sum_mean_std() raises:
     assert_tensors_equal(batch_std_1, expected_batch_std_1)
 
 
-fn test_sum_mean_std_n() raises:
+def test_sum_mean_std_n() raises:
     var t = Tensor[dtype](3, 4, 5)
     var s = 0
     for i in range(60):
-        t[i] = i + 1
+        t[i] = Scalar[dtype](i + 1)
         s += i + 1
 
-    # Not specifying the axis takes all elements regardless of the shape
     var tensor_sum = tsum(t)
-    assert_equal(tensor_sum, s)
+    assert_equal(tensor_sum, Scalar[dtype](s))
 
     var tensor_mean = tmean(t)
-    assert_equal(tensor_mean, Float32(s) / 60)
+    assert_equal(tensor_mean, Float32(s) / 60.0)
 
     var tensor_std = tstd(t)
     var expected_std: Scalar[dtype] = 0
     for i in range(60):
-        expected_std += (i + 1 - tensor_mean) ** 2
-    expected_std = sqrt(expected_std / 60)
+        expected_std += (Scalar[dtype](i + 1) - tensor_mean) ** 2
+    expected_std = sqrt(expected_std / 60.0)
     assert_equal(tensor_std, expected_std)
 
-    # When specifying the axis you can sum across batches
     # Axis 0
     var data = SumMeanStdData.generate_3d_axis_0()
     var batch_sum_0 = Tensor[dtype](get_reduce_shape(t.shape(), axis=0))
@@ -288,7 +280,6 @@ fn test_sum_mean_std_n() raises:
     tstd(batch_std_0, t, axis=0)
     assert_tensors_equal(batch_std_0, data.expected_std)
 
-    # When specifying the axis you can sum across batches
     # Axis 1
     data = SumMeanStdData.generate_3d_axis_1()
     var batch_sum_1 = Tensor[dtype](get_reduce_shape(t.shape(), axis=1))
@@ -303,7 +294,6 @@ fn test_sum_mean_std_n() raises:
     tstd(batch_std_1, t, axis=1)
     assert_tensors_equal(batch_std_1, data.expected_std)
 
-    # When specifying the axis you can sum across batches
     # Axis 2
     data = SumMeanStdData.generate_3d_axis_2()
     var batch_sum_2 = Tensor[dtype](get_reduce_shape(t.shape(), axis=2))
@@ -319,20 +309,19 @@ fn test_sum_mean_std_n() raises:
     assert_tensors_equal(batch_std_2, data.expected_std)
 
 
-fn test_max() raises:
+def test_max() raises:
     var t = Tensor[dtype](2, 3, 2)
     for i in range(12):
-        t[i] = i + 1
+        t[i] = Scalar[dtype](i + 1)
 
     var tensor_max = tmax(t)
-    assert_equal(tensor_max, 12)
+    assert_equal(tensor_max, Scalar[dtype](12))
 
-    @parameter
-    fn fill_tensor[
+    def fill_tensor[
         size: Int
-    ](inout tensor: Tensor[dtype], values: IndexList[size]):
+    ](mut tensor: Tensor[dtype], values: IndexList[size]):
         for i in range(tensor.num_elements()):
-            tensor[i] = values[i]
+            tensor[i] = Scalar[dtype](values[i])
 
     var tensor_max_axis_0 = Tensor[dtype](get_reduce_shape(t.shape(), axis=0))
     tmax(tensor_max_axis_0, t, axis=0)
@@ -356,10 +345,7 @@ fn test_max() raises:
     assert_tensors_equal(tensor_max_axis_2, expected_max_axis_2)
 
 
-from test_tensorutils_data import TransposeData
-
-
-fn test_transpose() raises:
+def test_transpose() raises:
     # Transpose 2D
     var data = TransposeData.generate_1_2dim_test_case()
     var transposed = transpose(data.A, TensorShape(data.transpose_dims))
@@ -380,12 +366,10 @@ fn test_transpose() raises:
 
     # Transpose all dimensions
     data = TransposeData.generate_1_alldim_test_case()
-
     transposed = transpose(data.A, TensorShape(data.transpose_dims))
     assert_tensors_equal(transposed, data.expected)
 
     data = TransposeData.generate_2_alldim_test_case()
-
     transposed = transpose(data.A, TensorShape(data.transpose_dims))
     assert_tensors_equal(transposed, data.expected)
 
@@ -395,9 +379,9 @@ fn test_transpose() raises:
     assert_tensors_equal(transposed, data.expected)
 
 
-fn test_accumulate_grad() raises:
-    alias A_shape = TensorShape(2, 3, 4)
-    alias B_shape = TensorShape(2, 1, 1)
+def test_accumulate_grad() raises:
+    comptime A_shape = TensorShape(2, 3, 4)
+    comptime B_shape = TensorShape(2, 1, 1)
     var A = Tensor[dtype](A_shape)
     var B = Tensor[dtype](B_shape)
     fill(A, 3.0)
@@ -407,7 +391,7 @@ fn test_accumulate_grad() raises:
     fill(expected, 36)
     assert_tensors_equal(B, expected)
 
-    alias B_shape_2 = TensorShape(2, 1)
+    comptime B_shape_2 = TensorShape(2, 1)
     B = Tensor[dtype](B_shape_2)
     accumulate_grad[B_shape_2, A_shape](B, A)
     expected = Tensor[dtype](2, 1)
@@ -415,56 +399,5 @@ fn test_accumulate_grad() raises:
     assert_tensors_equal(B, expected)
 
 
-# from test_tensorutils_data import PaddingData
-
-# fn test_padding() raises:
-#     # 1D padding (only after)
-#     var data = PaddingData.generate_1d_test_case_after()
-#     var padded_data = pad_zeros[dtype, nelts](data.A, data.pad_with)
-#     assert_tensors_equal(padded_data, data.expected)
-
-#     # 1D padding (before and after)
-#     data = PaddingData.generate_1d_test_case_before_after()
-#     padded_data = pad_zeros[dtype, nelts](data.A, data.pad_with)
-#     assert_tensors_equal(padded_data, data.expected)
-
-#     # 2D padding
-#     data = PaddingData.generate_2d_test_case()
-#     padded_data = pad_zeros[dtype, nelts](data.A, data.pad_with)
-#     assert_tensors_equal(padded_data, data.expected)
-
-#     # 3D padding (simple)
-#     data = PaddingData.generate_3d_test_case_simple()
-#     padded_data = pad_zeros[dtype, nelts](data.A, data.pad_with)
-#     assert_tensors_equal(padded_data, data.expected)
-
-#     # 3D padding
-#     data = PaddingData.generate_3d_test_case()
-#     padded_data = pad_zeros[dtype, nelts](data.A, data.pad_with)
-#     assert_tensors_equal(padded_data, data.expected)
-
-#     # 4D padding
-#     data = PaddingData.generate_4d_test_case()
-#     padded_data = pad_zeros[dtype, nelts](data.A, data.pad_with)
-#     assert_tensors_equal(padded_data, data.expected)
-
-
-fn main():
-    try:
-        test_zero()
-        test_fill()
-        test_dot()
-        test_elwise_transform()
-        test_elwise_pow()
-        test_elwise_tensor_tensor()
-        test_elwise_tensor_scalar()
-        test_elwise_broadcast_tensor()
-        test_sum_mean_std()
-        test_sum_mean_std_n()
-        test_max()
-        test_transpose()
-        test_accumulate_grad()
-        # # test_padding()
-    except e:
-        print("[ERROR] Error in tensorutils.py")
-        print(e)
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()
