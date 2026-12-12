@@ -1,15 +1,14 @@
-from random import rand
-from time.time import monotonic as now
-import math
+from std.math import sin
+from std.random import rand
+from std.time import monotonic as now
 
 import magma.nn as nn
-from magma import Tensor, TensorShape
-from magma import dtype
-from magma import Graph, Symbol, OP
+from magma import Graph, OP, Symbol, Tensor, TensorShape, dtype
+from magma.nn import optim
 from magma.utils.tensorutils import fill
 
 
-fn create_simple_nn(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
+def create_simple_nn(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
     var g = Graph()
 
     var x = g.input(TensorShape(batch_size, n_inputs))
@@ -27,24 +26,21 @@ fn create_simple_nn(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
 
     g.compile()
 
-    return g ^
+    return g^
 
 
-fn main():
-    alias batch_size = 32
-    alias n_inputs = 1
-    alias n_outputs = 1
-    alias learning_rate = 0.01
+def main() raises:
+    comptime batch_size = 32
+    comptime n_inputs = 1
+    comptime n_outputs = 1
+    comptime learning_rate = 0.01
 
-    alias epochs = 20000
+    comptime epochs = 20000
 
-    alias graph = create_simple_nn(batch_size, n_inputs, n_outputs)
-
-    # try: graph.render("operator")
-    # except: print("Could not render graph")
+    comptime graph = create_simple_nn(batch_size, n_inputs, n_outputs)
 
     var model = nn.Model[graph]()
-    var optimizer = nn.optim.Adam[graph](model.parameters, lr=learning_rate)
+    var optimizer = optim.Adam[graph](model.parameters, lr=learning_rate)
 
     var x_data = Tensor[dtype](batch_size, n_inputs)
     var y_data = Tensor[dtype](batch_size, n_outputs)
@@ -52,19 +48,19 @@ fn main():
     print("Training started")
     var start = now()
     for i in range(epochs):
-        rand[dtype](x_data.data(), x_data.num_elements())
+        rand(x_data.data(), x_data.num_elements())
 
         for j in range(batch_size):
             x_data[j] = x_data[j] * 2 - 1
-            y_data[j] = math.sin(x_data[j])
+            y_data[j] = sin(x_data[j])
 
-        var out = model.forward(x_data, y_data)
+        var out = model.forward(x_data, y_data)[0]
 
         if (i + 1) % 1000 == 0:
-            print("[", i + 1, "/", epochs, "] \tLoss: ", out[0])
+            print("[", i + 1, "/", epochs, "] \tLoss: ", out)
 
         optimizer.zero_grad()
         model.backward()
         optimizer.step()
 
-    print("Training finished: ", (now() - start) / 1e9, "seconds")
+    print("Training finished: ", Float64(now() - start) / 1e9, "seconds")

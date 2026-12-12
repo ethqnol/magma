@@ -1,14 +1,13 @@
-from time.time import monotonic as now
+from std.time import monotonic as now
 
 import magma.nn as nn
-from magma import Tensor, TensorShape
-from magma import Graph, Symbol, OP
-from magma.utils.datasets import BostonHousing
+from magma import Graph, OP, Symbol, Tensor, TensorShape
+from magma.nn import optim
 from magma.utils.dataloader import DataLoader
-from magma.nn.model import Parameters
+from magma.utils.datasets import BostonHousing
 
 
-fn linear_regression(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
+def linear_regression(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
     var g = Graph()
 
     var x = g.input(TensorShape(batch_size, n_inputs))
@@ -20,30 +19,27 @@ fn linear_regression(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
     var loss = nn.MSELoss(g, y_pred, y_true)
     g.loss(loss)
 
-    return g ^
+    return g^
 
 
-fn main():
+def main() raises:
     # Train Parameters
-    alias batch_size = 32
-    alias num_epochs = 200
-    alias learning_rate = 0.02
+    comptime batch_size = 32
+    comptime num_epochs = 200
+    comptime learning_rate = 0.02
 
-    alias graph = linear_regression(batch_size, 13, 1)
-
-    # try: graph.render("operator")
-    # except: print("Could not render graph")
+    comptime graph = linear_regression(batch_size, 13, 1)
 
     var model = nn.Model[graph]()
-    var optim = nn.optim.Adam[graph](model.parameters, lr=learning_rate)
+    var optimizer = optim.Adam[graph](model.parameters, lr=learning_rate)
 
     # Batchwise data loader
     print("Loading data...")
     var train_data: BostonHousing
     try:
         train_data = BostonHousing(file_path="./examples/data/housing.csv")
-    except:
-        print("Could not load data")
+    except e:
+        print("Could not load data:", e)
         return
 
     var training_loader = DataLoader(
@@ -57,14 +53,14 @@ fn main():
         var epoch_loss: Float32 = 0.0
         for batch in training_loader:
             # Forward pass
-            var loss = model.forward(batch.data, batch.labels)
+            var loss = model.forward(batch.data, batch.labels)[0]
 
             # Backward pass
-            optim.zero_grad()
+            optimizer.zero_grad()
             model.backward()
-            optim.step()
+            optimizer.step()
 
-            epoch_loss += loss[0]
+            epoch_loss += loss
             num_batches += 1
 
         print(
@@ -73,14 +69,7 @@ fn main():
             "/",
             num_epochs,
             "] \t Avg loss per epoch:",
-            epoch_loss / num_batches,
+            epoch_loss / Float32(num_batches),
         )
 
-    print("Training finished: ", (now() - start) / 1e9, "seconds")
-
-    # print("\n\nInferencing model...\n")
-    # for batch in training_loader:
-    #     var output = model.inference(batch.data)
-
-    #     # Print first (and only output)
-    #     print("Predicted: ", output[0])
+    print("Training finished: ", Float64(now() - start) / 1e9, "seconds")
