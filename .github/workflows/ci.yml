@@ -8,7 +8,12 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,6 +24,7 @@ jobs:
           cache: true
 
       - name: Check Mojo formatting
+        if: matrix.os == 'ubuntu-latest'
         run: pixi run format-check
 
       - name: Run pure-Mojo tests
