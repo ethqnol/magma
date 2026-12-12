@@ -1,7 +1,7 @@
-from random import rand
-from utils.numerics import min_finite, max_finite
-from collections.optional import OptionalReg, Optional
-from python.python import Python, PythonObject
+from std.random import rand
+from std.utils.numerics import min_finite, max_finite
+from std.python import Python, PythonObject
+from std.testing import TestSuite
 
 from magma import dtype, nelts
 from magma.autograd import OP
@@ -20,124 +20,125 @@ from tests import (
 
 
 # ------ Test Unary Ops ------
-@value
-struct torch_output_unary_op:
+@fieldwise_init
+struct torch_output_unary_op(Copyable, Movable):
     var expected: Tensor[dtype]
     var grad_1: Tensor[dtype]
 
 
-fn torch_unary_op(
+def torch_unary_op(
     op: OP,
-    input_1: Tensor,
-    upper_grad: Tensor,
-    attrs: OptionalReg[AttributeVector] = None,
+    input_1: Tensor[dtype],
+    upper_grad: Tensor[dtype],
+    attrs: Optional[AttributeVector] = None,
     attrs_tuple: Optional[PythonObject] = None,
-) -> torch_output_unary_op:
-    try:
-        var torch = Python.import_module("torch")
-        var np = Python.import_module("numpy")
-        var py = Python.import_module("builtins")
+) raises -> torch_output_unary_op:
+    var torch = Python.import_module("torch")
+    var py = Python.import_module("builtins")
 
-        var input_1 = torch.from_numpy(to_numpy(input_1)).requires_grad_(True)
+    var py_input_1 = torch.from_numpy(to_numpy(input_1)).requires_grad_(True)
 
-        var expected: PythonObject
+    var expected: PythonObject
 
-        if op == OP.SIGMOID:
-            expected = torch.sigmoid(input_1)
-        elif op == OP.RELU:
-            expected = torch.relu(input_1)
-        elif op == OP.LEAKYRELU:
-            expected = torch.nn.functional.leaky_relu(
-                input_1,
-                attrs.value()["negative_slope"].value().to_scalar[dtype](),
-            )
-        elif op == OP.TANH:
-            expected = torch.tanh(input_1)
-        elif op == OP.CLIP:
-            var min_attr = attrs.value()["min"]
-            var max_attr = attrs.value()["max"]
+    if op == OP.SIGMOID:
+        expected = torch.sigmoid(py_input_1)
+    elif op == OP.RELU:
+        expected = torch.relu(py_input_1)
+    elif op == OP.LEAKYRELU:
+        expected = torch.nn.functional.leaky_relu(
+            py_input_1,
+            attrs.value()["negative_slope"].value().to_scalar[dtype](),
+        )
+    elif op == OP.TANH:
+        expected = torch.tanh(py_input_1)
+    elif op == OP.CLIP:
+        if attrs:
+            var a = attrs.value().copy()
+            var min_attr = a["min"]
+            var max_attr = a["max"]
             var min_val = min_attr.value().to_scalar[
                 dtype
             ]() if min_attr else min_finite[dtype]()
             var max_val = max_attr.value().to_scalar[
                 dtype
             ]() if max_attr else max_finite[dtype]()
-            expected = torch.clamp(input_1, min_val, max_val)
-        elif op == OP.SQUEEZE:
-            if attrs:
-                var attrs = attrs.value()
-                var dim = attrs["dims"]
-
-                if dim:
-                    expected = torch.squeeze(
-                        input_1, dim=dim.value().to_shape()[0]
-                    )
-                else:
-                    expected = torch.squeeze(input_1)
-            elif attrs_tuple:
-                expected = torch.squeeze(input_1, dim=attrs_tuple.value())
-            else:
-                expected = torch.squeeze(input_1)
-        elif op == OP.UNSQUEEZE:
-            if attrs:
-                var attrs = attrs.value()
-                var dim = attrs["dims"]
-
-                if dim:
-                    expected = torch.unsqueeze(
-                        input_1, dim=dim.value().to_shape()[0]
-                    )
-                else:
-                    expected = torch.unsqueeze(input_1, 0)
-            elif attrs_tuple:
-                expected = torch.reshape(input_1, attrs_tuple.value())
-            else:
-                expected = torch.unsqueeze(input_1, 0)
-        elif op == OP.SLICE:
-            var attrs = attrs_tuple.value()
-
-            # create a tuple of all the slices using the dims
-            var indices = PythonObject([])
-            for i in range(input_1.dim()):
-                indices.append(py.slice(input_1.shape[i]))
-
-            var flip_dims = PythonObject([])
-            for i in range(0, len(attrs), 4):
-                var start = attrs[i]
-                var end = attrs[i + 1]
-                var step = attrs[i + 2]
-                var dim = attrs[i + 3]
-
-                if step < 0:
-                    flip_dims.append(dim)
-                    step = step * -1
-                    end, start = (end + 1) * -1, (start + 1) * -1
-
-                indices[dim] = py.slice(start, end, step)
-
-            expected = input_1.flip(flip_dims)[indices]
+            expected = torch.clamp(py_input_1, min_val, max_val)
         else:
-            print("Error: op not supported (returning the value input_1): ", op)
-            expected = input_1
+            expected = torch.clamp(
+                py_input_1, min_finite[dtype](), max_finite[dtype]()
+            )
+    elif op == OP.SQUEEZE:
+        if attrs:
+            var a = attrs.value().copy()
+            var dim = a["dims"]
 
-        # uppergrad & backwards
-        var upper_grad = torch.from_numpy(to_numpy(upper_grad))
-        _ = expected.backward(upper_grad)
+            if dim:
+                expected = torch.squeeze(
+                    py_input_1, dim=dim.value().to_shape()[0]
+                )
+            else:
+                expected = torch.squeeze(py_input_1)
+        elif attrs_tuple:
+            expected = torch.squeeze(py_input_1, dim=attrs_tuple.value())
+        else:
+            expected = torch.squeeze(py_input_1)
+    elif op == OP.UNSQUEEZE:
+        if attrs:
+            var a = attrs.value().copy()
+            var dim = a["dims"]
 
-        return torch_output_unary_op(
-            to_tensor(expected.detach().numpy()),
-            to_tensor(input_1.grad.numpy()),
-        )
+            if dim:
+                expected = torch.unsqueeze(
+                    py_input_1, dim=dim.value().to_shape()[0]
+                )
+            else:
+                expected = torch.unsqueeze(py_input_1, 0)
+        elif attrs_tuple:
+            expected = torch.reshape(py_input_1, attrs_tuple.value())
+        else:
+            expected = torch.unsqueeze(py_input_1, 0)
+    elif op == OP.SLICE:
+        var slice_attrs = attrs_tuple.value()
 
-    except e:
-        print("Error importing torch", e)
-        var d = Tensor[dtype](1)
-        return torch_output_unary_op(d, d)
+        # create a tuple of all the slices using the dims
+        var indices = Python.list()
+        for i in range(Int(py=py_input_1.dim())):
+            indices.append(py.slice(py_input_1.shape[i]))
+
+        var flip_dims = Python.list()
+        for i in range(0, len(slice_attrs), 4):
+            var start = slice_attrs[i]
+            var end = slice_attrs[i + 1]
+            var step = slice_attrs[i + 2]
+            var dim = slice_attrs[i + 3]
+
+            if step < 0:
+                flip_dims.append(dim)
+                step = step * -1
+                var new_end = (end + 1) * -1
+                var new_start = (start + 1) * -1
+                end = new_end
+                start = new_start
+
+            indices[dim] = py.slice(start, end, step)
+
+        expected = py_input_1.flip(flip_dims)[py.tuple(indices)]
+    else:
+        raise Error("Unsupported op in torch_unary_op")
+
+    # uppergrad & backwards
+    var py_upper_grad = torch.from_numpy(to_numpy(upper_grad))
+    _ = expected.backward(py_upper_grad)
+
+    return torch_output_unary_op(
+        to_tensor(expected.detach().numpy()),
+        to_tensor(py_input_1.grad.numpy()),
+    )
 
 
-fn test_SIGMOID() raises:
-    alias t1_shape = TensorShape(37, 63, 107)
-    alias ug_shape = TensorShape(37, 63, 107)
+def test_SIGMOID() raises:
+    comptime t1_shape = TensorShape(37, 63, 107)
+    comptime ug_shape = TensorShape(37, 63, 107)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
@@ -151,9 +152,9 @@ fn test_SIGMOID() raises:
     )
 
 
-fn test_RELU() raises:
-    alias t1_shape = TensorShape(37, 63, 107)
-    alias ug_shape = TensorShape(37, 63, 107)
+def test_RELU() raises:
+    comptime t1_shape = TensorShape(37, 63, 107)
+    comptime ug_shape = TensorShape(37, 63, 107)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
@@ -167,9 +168,9 @@ fn test_RELU() raises:
     )
 
 
-fn test_LEAKYRELU() raises:
-    alias t1_shape = TensorShape(37, 63, 107)
-    alias ug_shape = TensorShape(37, 63, 107)
+def test_LEAKYRELU() raises:
+    comptime t1_shape = TensorShape(37, 63, 107)
+    comptime ug_shape = TensorShape(37, 63, 107)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
@@ -177,7 +178,10 @@ fn test_LEAKYRELU() raises:
     rand(ug.data(), ug.num_elements())
 
     var expected_and_grad = torch_unary_op(
-        OP.LEAKYRELU, t1, ug, AttributeVector(Attribute("negative_slope", Float32(0.1)))
+        OP.LEAKYRELU,
+        t1,
+        ug,
+        AttributeVector(Attribute("negative_slope", Scalar[dtype](0.1))),
     )
     test_unary_op[
         OP.LEAKYRELU,
@@ -192,9 +196,9 @@ fn test_LEAKYRELU() raises:
     ](t1, ug, expected_and_grad.grad_1)
 
 
-fn test_TANH() raises:
-    alias t1_shape = TensorShape(37, 63, 107)
-    alias ug_shape = TensorShape(37, 63, 107)
+def test_TANH() raises:
+    comptime t1_shape = TensorShape(37, 63, 107)
+    comptime ug_shape = TensorShape(37, 63, 107)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
@@ -208,9 +212,9 @@ fn test_TANH() raises:
     )
 
 
-fn test_CLIP() raises:
-    alias t1_shape = TensorShape(37, 63, 107)
-    alias ug_shape = TensorShape(37, 63, 107)
+def test_CLIP() raises:
+    comptime t1_shape = TensorShape(37, 63, 107)
+    comptime ug_shape = TensorShape(37, 63, 107)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
@@ -225,7 +229,7 @@ fn test_CLIP() raises:
     )
 
     # Clip with min
-    alias min_attr = Attribute("min", 0.3333)
+    comptime min_attr = Attribute("min", 0.3333)
     expected_and_grad = torch_unary_op(
         OP.CLIP, t1, ug, AttributeVector(min_attr)
     )
@@ -237,7 +241,7 @@ fn test_CLIP() raises:
     ](t1, ug, expected_and_grad.grad_1)
 
     # Clip with max
-    alias max_attr = Attribute("max", 0.6666)
+    comptime max_attr = Attribute("max", 0.6666)
     expected_and_grad = torch_unary_op(
         OP.CLIP, t1, ug, AttributeVector(max_attr)
     )
@@ -260,9 +264,9 @@ fn test_CLIP() raises:
     ](t1, ug, expected_and_grad.grad_1)
 
 
-fn test_SQUEEZE() raises:
-    alias t1_shape = TensorShape(20, 1, 28, 1)
-    alias ug_shape = TensorShape(20, 28)
+def test_SQUEEZE() raises:
+    comptime t1_shape = TensorShape(20, 1, 28, 1)
+    comptime ug_shape = TensorShape(20, 28)
     var t1 = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
@@ -276,11 +280,11 @@ fn test_SQUEEZE() raises:
     )
 
     # Squeeze with one dim
-    alias ug_shape_1 = TensorShape(20, 1, 28)
+    comptime ug_shape_1 = TensorShape(20, 1, 28)
     ug = Tensor[dtype](ug_shape_1)
     rand(ug.data(), ug.num_elements())
 
-    alias dim = Attribute("dims", TensorShape(3))
+    comptime dim = Attribute("dims", TensorShape(3))
 
     expected_and_grad = torch_unary_op(OP.SQUEEZE, t1, ug, AttributeVector(dim))
     test_unary_op[OP.SQUEEZE, t1_shape, AttributeVector(dim)](
@@ -290,11 +294,11 @@ fn test_SQUEEZE() raises:
         OP.SQUEEZE, t1_shape, ug_shape_1, AttributeVector(dim)
     ](t1, ug, expected_and_grad.grad_1)
 
-    alias ug_shape_2 = TensorShape(20, 28, 1)
+    comptime ug_shape_2 = TensorShape(20, 28, 1)
     ug = Tensor[dtype](ug_shape_2)
     rand(ug.data(), ug.num_elements())
 
-    alias dim_2 = Attribute("dims", TensorShape(1))
+    comptime dim_2 = Attribute("dims", TensorShape(1))
 
     expected_and_grad = torch_unary_op(
         OP.SQUEEZE, t1, ug, AttributeVector(dim_2)
@@ -310,13 +314,13 @@ fn test_SQUEEZE() raises:
     ug = Tensor[dtype](ug_shape)
     rand(ug.data(), ug.num_elements())
 
-    alias dims_shape = TensorShape(1, 3)
-    alias dims_tuple = (dims_shape[0], dims_shape[1])
+    comptime dims_shape = TensorShape(1, 3)
+    var dims_tuple = Python.tuple(dims_shape[0], dims_shape[1])
 
-    alias dims = Attribute("dims", dims_shape)
+    comptime dims = Attribute("dims", dims_shape)
 
     expected_and_grad = torch_unary_op(
-        OP.SQUEEZE, t1, ug, attrs_tuple=PythonObject(dims_tuple)
+        OP.SQUEEZE, t1, ug, attrs_tuple=dims_tuple
     )
     test_unary_op[OP.SQUEEZE, t1_shape, AttributeVector(dims)](
         t1, expected_and_grad.expected
@@ -326,16 +330,16 @@ fn test_SQUEEZE() raises:
     ](t1, ug, expected_and_grad.grad_1)
 
 
-fn test_UNSQUEEZE() raises:
-    alias t1_shape = TensorShape(20, 28)
-    alias ug_shape = TensorShape(20, 1, 28)
+def test_UNSQUEEZE() raises:
+    comptime t1_shape = TensorShape(20, 28)
+    comptime ug_shape = TensorShape(20, 1, 28)
     var t1 = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
     var ug = Tensor[dtype](ug_shape)
     rand(ug.data(), ug.num_elements())
 
-    alias dim = Attribute("dims", TensorShape(1))
+    comptime dim = Attribute("dims", TensorShape(1))
 
     var expected_and_grad = torch_unary_op(
         OP.UNSQUEEZE, t1, ug, AttributeVector(dim)
@@ -348,16 +352,16 @@ fn test_UNSQUEEZE() raises:
     ](t1, ug, expected_and_grad.grad_1)
 
     # Unsqueeze with multiple dims
-    alias ug_shape_2 = TensorShape(20, 1, 28, 1)
+    comptime ug_shape_2 = TensorShape(20, 1, 28, 1)
     ug = Tensor[dtype](ug_shape_2)
 
-    alias dims_shape = TensorShape(1, 3)
-    alias dims_tuple = (20, 1, 28, 1)
+    comptime dims_shape = TensorShape(1, 3)
+    var dims_tuple = Python.tuple(20, 1, 28, 1)
 
-    alias dims = Attribute("dims", dims_shape)
+    comptime dims = Attribute("dims", dims_shape)
 
     expected_and_grad = torch_unary_op(
-        OP.UNSQUEEZE, t1, ug, attrs_tuple=PythonObject(dims_tuple)
+        OP.UNSQUEEZE, t1, ug, attrs_tuple=dims_tuple
     )
     test_unary_op[OP.UNSQUEEZE, t1_shape, AttributeVector(dims)](
         t1, expected_and_grad.expected
@@ -367,26 +371,26 @@ fn test_UNSQUEEZE() raises:
     ](t1, ug, expected_and_grad.grad_1)
 
 
-fn test_SLICE() raises:
-    alias t1_shape = TensorShape(430, 322, 317)
+def test_SLICE() raises:
+    comptime t1_shape = TensorShape(430, 322, 317)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     rand(t1.data(), t1.num_elements())
 
     # dim = 0
-    alias slice_0 = Slice(5, 200, 3)
-    alias attrs_0 = AttributeVector(
+    comptime slice_0 = Slice(5, 200, 3)
+    comptime attrs_0 = AttributeVector(
         Attribute("starts", TensorShape(slice_0.start.value())),
         Attribute("ends", TensorShape(slice_0.end.value())),
         Attribute("steps", TensorShape(slice_0.step.value())),
         Attribute("axes", TensorShape(0)),
     )
 
-    alias ug_shape = TensorShape(65, 322, 317)
+    comptime ug_shape = TensorShape(65, 322, 317)
     var ug = Tensor[dtype](ug_shape)
     rand(ug.data(), ug.num_elements())
 
-    var attrs_tuple_0 = PythonObject(
-        (slice_0.start.value(), slice_0.end.value(), slice_0.step.value(), 0)
+    var attrs_tuple_0 = Python.tuple(
+        slice_0.start.value(), slice_0.end.value(), slice_0.step.value(), 0
     )
     var expected_and_grad = torch_unary_op(
         OP.SLICE, t1, ug, attrs_tuple=attrs_tuple_0
@@ -397,20 +401,20 @@ fn test_SLICE() raises:
     )
 
     # dim = 1
-    alias slice_1 = Slice(10, 311, 5)
-    alias attrs_1 = AttributeVector(
+    comptime slice_1 = Slice(10, 311, 5)
+    comptime attrs_1 = AttributeVector(
         Attribute("starts", TensorShape(slice_1.start.value())),
         Attribute("ends", TensorShape(slice_1.end.value())),
         Attribute("steps", TensorShape(slice_1.step.value())),
         Attribute("axes", TensorShape(1)),
     )
 
-    alias ug_shape_1 = TensorShape(430, 61, 317)
+    comptime ug_shape_1 = TensorShape(430, 61, 317)
     ug = Tensor[dtype](ug_shape_1)
     rand(ug.data(), ug.num_elements())
 
-    var attrs_tuple_1 = PythonObject(
-        (slice_1.start.value(), slice_1.end.value(), slice_1.step.value(), 1)
+    var attrs_tuple_1 = Python.tuple(
+        slice_1.start.value(), slice_1.end.value(), slice_1.step.value(), 1
     )
     expected_and_grad = torch_unary_op(
         OP.SLICE, t1, ug, attrs_tuple=attrs_tuple_1
@@ -421,20 +425,20 @@ fn test_SLICE() raises:
     )
 
     # dim = 2
-    alias slice_2 = Slice(293, 33, -7)
-    alias attrs_2 = AttributeVector(
+    comptime slice_2 = Slice(293, 33, -7)
+    comptime attrs_2 = AttributeVector(
         Attribute("starts", TensorShape(slice_2.start.value())),
         Attribute("ends", TensorShape(slice_2.end.value())),
         Attribute("steps", TensorShape(slice_2.step.value())),
         Attribute("axes", TensorShape(2)),
     )
 
-    alias ug_shape_2 = TensorShape(430, 322, 38)
+    comptime ug_shape_2 = TensorShape(430, 322, 38)
     ug = Tensor[dtype](ug_shape_2)
     rand(ug.data(), ug.num_elements())
 
-    var attrs_tuple_2 = PythonObject(
-        (slice_2.start.value(), slice_2.end.value(), slice_2.step.value(), 2)
+    var attrs_tuple_2 = Python.tuple(
+        slice_2.start.value(), slice_2.end.value(), slice_2.step.value(), 2
     )
     expected_and_grad = torch_unary_op(
         OP.SLICE, t1, ug, attrs_tuple=attrs_tuple_2
@@ -447,31 +451,36 @@ fn test_SLICE() raises:
     # Multiple dims
 
     # dim = 0, 1
-    alias slice_0_1 = Slice(23, 340, 3)
-    alias slice_1_1 = Slice(10, 250, 5)
+    comptime slice_0_1 = Slice(23, 340, 3)
+    comptime slice_1_1 = Slice(10, 250, 5)
 
-    alias attrs_0_1 = AttributeVector(
-        Attribute("starts", TensorShape(slice_0_1.start.value(), slice_1_1.start.value())),
-        Attribute("ends", TensorShape(slice_0_1.end.value(), slice_1_1.end.value())),
-        Attribute("steps", TensorShape(slice_0_1.step.value(), slice_1_1.step.value())),
+    comptime attrs_0_1 = AttributeVector(
+        Attribute(
+            "starts",
+            TensorShape(slice_0_1.start.value(), slice_1_1.start.value()),
+        ),
+        Attribute(
+            "ends", TensorShape(slice_0_1.end.value(), slice_1_1.end.value())
+        ),
+        Attribute(
+            "steps", TensorShape(slice_0_1.step.value(), slice_1_1.step.value())
+        ),
         Attribute("axes", TensorShape(0, 1)),
     )
 
-    alias ug_shape_0_1 = TensorShape(106, 48, 317)
+    comptime ug_shape_0_1 = TensorShape(106, 48, 317)
     ug = Tensor[dtype](ug_shape_0_1)
     rand(ug.data(), ug.num_elements())
 
-    var attrs_tuple_0_1 = PythonObject(
-        (
-            slice_0_1.start.value(),
-            slice_0_1.end.value(),
-            slice_0_1.step.value(),
-            0,
-            slice_1_1.start.value(),
-            slice_1_1.end.value(),
-            slice_1_1.step.value(),
-            1,
-        )
+    var attrs_tuple_0_1 = Python.tuple(
+        slice_0_1.start.value(),
+        slice_0_1.end.value(),
+        slice_0_1.step.value(),
+        0,
+        slice_1_1.start.value(),
+        slice_1_1.end.value(),
+        slice_1_1.step.value(),
+        1,
     )
     expected_and_grad = torch_unary_op(
         OP.SLICE, t1, ug, attrs_tuple=attrs_tuple_0_1
@@ -482,43 +491,55 @@ fn test_SLICE() raises:
     )
 
     # dim = 0, 1, 2
-    alias slice_0_2 = Slice(-412, -5, 3)
-    alias slice_1_2 = Slice(-10, -182, -5)
-    alias slice_2_2 = Slice(293, 33, -7)
+    comptime slice_0_2 = Slice(-412, -5, 3)
+    comptime slice_1_2 = Slice(-10, -182, -5)
+    comptime slice_2_2 = Slice(293, 33, -7)
 
-    alias attrs_0_2 = AttributeVector(
+    comptime attrs_0_2 = AttributeVector(
         Attribute(
             "starts",
-            TensorShape(slice_0_2.start.value(), slice_1_2.start.value(), slice_2_2.start.value()),
+            TensorShape(
+                slice_0_2.start.value(),
+                slice_1_2.start.value(),
+                slice_2_2.start.value(),
+            ),
         ),
         Attribute(
-            "ends", TensorShape(slice_0_2.end.value(), slice_1_2.end.value(), slice_2_2.end.value())
+            "ends",
+            TensorShape(
+                slice_0_2.end.value(),
+                slice_1_2.end.value(),
+                slice_2_2.end.value(),
+            ),
         ),
         Attribute(
-            "steps", TensorShape(slice_0_2.step.value(), slice_1_2.step.value(), slice_2_2.step.value())
+            "steps",
+            TensorShape(
+                slice_0_2.step.value(),
+                slice_1_2.step.value(),
+                slice_2_2.step.value(),
+            ),
         ),
         Attribute("axes", TensorShape(0, 1, 2)),
     )
 
-    alias ug_shape_0_2 = TensorShape(136, 35, 38)
+    comptime ug_shape_0_2 = TensorShape(136, 35, 38)
     ug = Tensor[dtype](ug_shape_0_2)
     rand(ug.data(), ug.num_elements())
 
-    var attrs_tuple_0_2 = PythonObject(
-        (
-            slice_0_2.start.value(),
-            slice_0_2.end.value(),
-            slice_0_2.step.value(),
-            0,
-            slice_1_2.start.value(),
-            slice_1_2.end.value(),
-            slice_1_2.step.value(),
-            1,
-            slice_2_2.start.value(),
-            slice_2_2.end.value(),
-            slice_2_2.step.value(),
-            2,
-        )
+    var attrs_tuple_0_2 = Python.tuple(
+        slice_0_2.start.value(),
+        slice_0_2.end.value(),
+        slice_0_2.step.value(),
+        0,
+        slice_1_2.start.value(),
+        slice_1_2.end.value(),
+        slice_1_2.step.value(),
+        1,
+        slice_2_2.start.value(),
+        slice_2_2.end.value(),
+        slice_2_2.step.value(),
+        2,
     )
     expected_and_grad = torch_unary_op(
         OP.SLICE, t1, ug, attrs_tuple=attrs_tuple_0_2
@@ -529,20 +550,5 @@ fn test_SLICE() raises:
     )
 
 
-fn main():
-    print("Running mlops (compare with torch) tests")
-    try:
-        test_SIGMOID()
-        test_RELU()
-        test_LEAKYRELU()
-        test_TANH()
-        test_CLIP()
-        test_SQUEEZE()
-        test_UNSQUEEZE()
-        test_SLICE()
-    except e:
-        print("[ERROR] Error in mlops (compare with torch)")
-        print(e)
-        return
-
-    print("Finished mlops (compare with torch) tests")
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()
