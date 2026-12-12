@@ -1,14 +1,13 @@
-from magma import Graph, Symbol, OP
-from magma import Tensor, TensorShape
-from magma.utils import q_sqrt
+from std.utils.index import IndexList
+
+from magma import Graph, OP, Symbol, Tensor, TensorShape, dtype
+from magma.autograd.attributes import Attribute, AttributeVector
 from magma.autograd.params import Param
-from magma.autograd.attributes import AttributeVector, Attribute
-
-from utils.index import IndexList
+from magma.utils import q_sqrt
 
 
-fn Conv2d(
-    inout g: Graph,
+def Conv2d(
+    mut g: Graph,
     inputs: Symbol,
     out_channels: Int,
     kernel_size: IndexList[2],
@@ -16,23 +15,13 @@ fn Conv2d(
     stride: IndexList[2] = 1,
     dilation: IndexList[2] = 1,
 ) -> Symbol:
-    """
-    A 2D Convolution Layer.
-
-    Parameters
-        inputs.shape     [batch, in_channels, iX, iY]
-        kernel.shape     [out_channels, in_channels, kX, kY] (or weights)
-        bias.shape       [out_channels].
-        output.shape     [batch, out_channels, oX, oY].
-    """
-
+    """A 2D Convolution Layer."""
     var in_channels: Int = inputs.shape[1]
-    var fan_in: Scalar[dtype] = in_channels * kernel_size[0] * kernel_size[1]
+    var fan_in = Scalar[dtype](in_channels * kernel_size[0] * kernel_size[1])
     var bound = q_sqrt(fan_in)
     var weights = g.param(
         TensorShape(out_channels, in_channels, kernel_size[0], kernel_size[1]),
-        init=Param("random_uniform", -bound, bound)
-        # init=Param("kaiming_uniform", 0)
+        init=Param("random_uniform", -bound, bound),
     )
     var bias = g.param(
         TensorShape(out_channels), init=Param("random_uniform", -bound, bound)

@@ -1,58 +1,39 @@
-from magma import Tensor, TensorShape
-from collections.optional import Optional
-from utils.index import IndexList
+from std.utils.index import IndexList
 
-from magma import Graph, Symbol, OP
-from magma.autograd.attributes import AttributeVector, Attribute
+from magma import Graph, OP, Symbol, Tensor, TensorShape
+from magma.autograd.attributes import Attribute, AttributeVector
 
 
-fn set_static_stride(
+def set_static_stride(
     kernel_size: IndexList[2], stride: Optional[Int] = None
 ) -> IndexList[2]:
     if stride:
         return IndexList[2](stride.value(), stride.value())
-    else:
-        return kernel_size
+    return kernel_size
 
 
-fn MaxPool2d(
-    inout g: Graph,
+def MaxPool2d(
+    mut g: Graph,
     inputs: Symbol,
     kernel_size: IndexList[2],
     stride: Optional[Int] = None,
     padding: IndexList[2] = 0,
     dilation: IndexList[2] = 1,
 ) -> Symbol:
-    """
-    A 2D Max Pooling Layer.
-
-    Kernel is unaware of the in_channels and out_channels of the input tensor.
-    kernel.size     (kX, kY)
-    """
-
-    # TODO: assert padding <= kernel_size / 2 (at compile time)
-
+    """A 2D Max Pooling Layer."""
     var stride_temp = set_static_stride(kernel_size, stride)
-
     return MaxPool2d(g, inputs, kernel_size, stride_temp, padding, dilation)
 
 
-fn MaxPool2d(
-    inout g: Graph,
+def MaxPool2d(
+    mut g: Graph,
     inputs: Symbol,
     kernel_size: IndexList[2],
-    stride: IndexList[2],  # stride should be 1 or more
+    stride: IndexList[2],
     padding: IndexList[2] = 0,
     dilation: IndexList[2] = 1,
 ) -> Symbol:
-    """
-    A 2D Max Pooling Layer.
-
-    Kernel is unaware of the in_channels and out_channels of the input tensor.
-    kernel.size     (kX, kY)
-    """
-    # TODO: assert padding <= kernel_size / 2 (at compile time)
-
+    """A 2D Max Pooling Layer."""
     return g.op(
         OP.MAXPOOL2D,
         inputs,
@@ -63,6 +44,3 @@ fn MaxPool2d(
             Attribute("dilation", dilation),
         ),
     )
-
-
-# # TODO
