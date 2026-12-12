@@ -81,6 +81,37 @@ def test_DOT() raises:
     test_binary_op[OP.DOT, t1_shape, t2_shape](t1, t2, expected)
 
 
+def test_DOT_batched_and_broadcast() raises:
+    # Case 1: 3D batched matmul (2, 3, 4) @ (2, 4, 2) -> (2, 3, 2)
+    comptime b_t1_shape = TensorShape(2, 3, 4)
+    comptime b_t2_shape = TensorShape(2, 4, 2)
+    var bt1 = Tensor[dtype](b_t1_shape)
+    var bt2 = Tensor[dtype](b_t2_shape)
+    for i in range(12):
+        bt1[i] = 1.0
+        bt1[12 + i] = 2.0
+    for i in range(8):
+        bt2[i] = 3.0
+        bt2[8 + i] = 0.5
+
+    var expected_batched = Tensor[dtype](2, 3, 2)
+    for i in range(6):
+        expected_batched[i] = 12.0
+        expected_batched[6 + i] = 4.0
+    test_binary_op[OP.DOT, b_t1_shape, b_t2_shape](bt1, bt2, expected_batched)
+
+    # Case 2: 3D x 2D broadcast matmul (2, 3, 4) @ (4, 2) -> (2, 3, 2)
+    comptime c_t2_shape = TensorShape(4, 2)
+    var ct2 = Tensor[dtype](c_t2_shape)
+    fill(ct2, 1.5)
+
+    var expected_bcast = Tensor[dtype](2, 3, 2)
+    for i in range(6):
+        expected_bcast[i] = 6.0
+        expected_bcast[6 + i] = 12.0
+    test_binary_op[OP.DOT, b_t1_shape, c_t2_shape](bt1, ct2, expected_bcast)
+
+
 def test_EXP() raises:
     comptime t1_shape = TensorShape(2, 3)
     var t1 = Tensor[dtype](t1_shape)

@@ -114,6 +114,51 @@ def test_DOT() raises:
     )
 
 
+def test_DOT_batched_and_broadcast() raises:
+    # Case 1: 3D batched backward (2, 3, 4) @ (2, 4, 2) with ug (2, 3, 2)
+    comptime b_t1_shape = TensorShape(2, 3, 4)
+    comptime b_t2_shape = TensorShape(2, 4, 2)
+    comptime b_ug_shape = TensorShape(2, 3, 2)
+    var bt1 = Tensor[dtype](b_t1_shape)
+    var bt2 = Tensor[dtype](b_t2_shape)
+    var bug = Tensor[dtype](b_ug_shape)
+    var expected_bgrad1 = Tensor[dtype](b_t1_shape)
+    var expected_bgrad2 = Tensor[dtype](b_t2_shape)
+
+    for i in range(12):
+        bt1[i] = 1.0
+        bt1[12 + i] = 2.0
+        expected_bgrad1[i] = 6.0
+        expected_bgrad1[12 + i] = 2.0
+    for i in range(8):
+        bt2[i] = 3.0
+        bt2[8 + i] = 0.5
+        expected_bgrad2[i] = 3.0
+        expected_bgrad2[8 + i] = 12.0
+    for i in range(6):
+        bug[i] = 1.0
+        bug[6 + i] = 2.0
+
+    test_binary_op_backward[OP.DOT, b_t1_shape, b_t2_shape, b_ug_shape](
+        bt1, bt2, bug, expected_bgrad1, expected_bgrad2
+    )
+
+    # Case 2: 3D x 2D broadcast backward (2, 3, 4) @ (4, 2) sums grad into (4, 2)
+    comptime c_t2_shape = TensorShape(4, 2)
+    var ct2 = Tensor[dtype](c_t2_shape)
+    fill(ct2, 1.5)
+    var expected_cgrad1 = Tensor[dtype](b_t1_shape)
+    for i in range(12):
+        expected_cgrad1[i] = 3.0
+        expected_cgrad1[12 + i] = 6.0
+    var expected_cgrad2 = Tensor[dtype](c_t2_shape)
+    fill(expected_cgrad2, 15.0)
+
+    test_binary_op_backward[OP.DOT, b_t1_shape, c_t2_shape, b_ug_shape](
+        bt1, ct2, bug, expected_cgrad1, expected_cgrad2
+    )
+
+
 def test_EXP() raises:
     comptime t1_shape = TensorShape(2, 3)
     comptime ug_shape = TensorShape(2, 3)
