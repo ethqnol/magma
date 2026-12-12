@@ -2,10 +2,30 @@ from std.algorithm.functional import vectorize
 from std.math import sqrt
 from max.algorithm import parallelize
 
-from magma import Graph, Symbol, Tensor, TensorShape, dtype
+from magma import Graph, Symbol, Tensor, TensorShape, dtype, nelts
 from magma.utils.collection import Collection
 
 from .model import Parameters
+
+
+trait Optimizer:
+    """Common interface for parameter optimizers."""
+
+    def zero_grad(mut self):
+        """Reset parameter gradients to zero."""
+        ...
+
+    def step(mut self):
+        """Apply one optimization step to trainable parameters."""
+        ...
+
+    def get_lr(self) -> Scalar[dtype]:
+        """Return the current learning rate."""
+        ...
+
+    def set_lr(mut self, lr: Scalar[dtype]):
+        """Update the current learning rate."""
+        ...
 
 
 def get_trainable_parameters(g: Graph) -> List[Symbol]:
@@ -24,12 +44,14 @@ struct Adam[
     //,
     g: Graph,
     trainable_parameters: List[Symbol] = get_trainable_parameters(g),
-](Copyable, Movable):
+](Copyable, Movable, Optimizer):
     var parameters: MutPointer[Parameters, Self.origin]
 
     var lr: Scalar[dtype]
     var beta1: Scalar[dtype]
     var beta2: Scalar[dtype]
+    var beta1_f64: Float64
+    var beta2_f64: Float64
     var epsilon: Scalar[dtype]
     var iter: Int
 
@@ -40,15 +62,17 @@ struct Adam[
         out self,
         ref[Self.origin] parameters: Parameters,
         lr: Scalar[dtype] = 0.001,
-        beta1: Scalar[dtype] = 0.9,
-        beta2: Scalar[dtype] = 0.999,
+        beta1: Float64 = 0.9,
+        beta2: Float64 = 0.999,
         epsilon: Scalar[dtype] = 1e-8,
     ):
         self.parameters = Pointer(to=parameters)
 
         self.lr = lr
-        self.beta1 = beta1
-        self.beta2 = beta2
+        self.beta1_f64 = beta1
+        self.beta2_f64 = beta2
+        self.beta1 = Scalar[dtype](beta1)
+        self.beta2 = Scalar[dtype](beta2)
         self.epsilon = epsilon
         self.iter = 0
 
@@ -60,6 +84,14 @@ struct Adam[
         )
 
         self.allocate_rms_and_momentum()
+
+    def get_lr(self) -> Scalar[dtype]:
+        """Return the current learning rate."""
+        return self.lr
+
+    def set_lr(mut self, lr: Scalar[dtype]):
+        """Update the current learning rate."""
+        self.lr = lr
 
     def zero_grad(mut self):
         """Set all gradients to zero."""
@@ -73,7 +105,10 @@ struct Adam[
         var beta1 = self.beta1
         var beta2 = self.beta2
         var eps = self.epsilon
-        var iter_count = self.iter
+        var one_minus_b1 = Scalar[dtype](1.0 - self.beta1_f64)
+        var one_minus_b2 = Scalar[dtype](1.0 - self.beta2_f64)
+        var inv_bc1 = Scalar[dtype](1.0 / (1.0 - self.beta1_f64**self.iter))
+        var inv_bc2 = Scalar[dtype](1.0 / (1.0 - self.beta2_f64**self.iter))
 
         var trainable_params = materialize[Self.trainable_parameters]()
         var tp_ptr = trainable_params.unsafe_ptr()
@@ -104,7 +139,10 @@ struct Adam[
             imm beta1,
             imm beta2,
             imm eps,
-            imm iter_count,
+            imm one_minus_b1,
+            imm one_minus_b2,
+            imm inv_bc1,
+            imm inv_bc2,
         }:
             var param = tp_ptr[unsafe_offset=i]
             var mom_idx = mom_ptr_ref[].get_index(param.name)
@@ -130,29 +168,29 @@ struct Adam[
                 imm beta1,
                 imm beta2,
                 imm eps,
-                imm iter_count,
+                imm one_minus_b1,
+                imm one_minus_b2,
+                imm inv_bc1,
+                imm inv_bc2,
             }:
                 var momentum_grads = m_data.unsafe_load[width=w](j)
                 var rms_grads = r_data.unsafe_load[width=w](j)
                 var grads = g_data.unsafe_load[width=w](j)
                 var params = p_data.unsafe_load[width=w](j)
 
-                momentum_grads = beta1 * momentum_grads + (1 - beta1) * grads
+                momentum_grads = beta1 * momentum_grads + one_minus_b1 * grads
                 m_data.unsafe_store(j, momentum_grads)
 
-                momentum_grads = momentum_grads / (1 - beta1**iter_count)
-
-                rms_grads = beta2 * rms_grads + (1 - beta2) * grads * grads
+                rms_grads = beta2 * rms_grads + one_minus_b2 * grads * grads
                 r_data.unsafe_store(j, rms_grads)
 
-                rms_grads = rms_grads / (1 - beta2**iter_count)
+                var m_hat = momentum_grads * inv_bc1
+                var r_hat = rms_grads * inv_bc2
 
-                params = params - lr * (
-                    momentum_grads / (sqrt(rms_grads) + eps)
-                )
+                params = params - lr * (m_hat / (sqrt(r_hat) + eps))
                 p_data.unsafe_store(j, params)
 
-            vectorize[1](param.shape.num_elements(), v_step)
+            vectorize[nelts](param.shape.num_elements(), v_step)
 
         parallelize(p_step, len(trainable_params))
         _ = trainable_params^

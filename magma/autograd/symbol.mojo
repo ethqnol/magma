@@ -1,12 +1,26 @@
 from magma import Tensor, TensorShape
 
 
-@fieldwise_init
 struct Symbol(Equatable, TrivialRegisterPassable, Writable):
     var name: UInt32
     var dtype: DType
     var shape: TensorShape
     var trainable: Bool
+    var weight_decay: Bool
+
+    def __init__(
+        out self,
+        name: UInt32,
+        dtype: DType,
+        shape: TensorShape,
+        trainable: Bool,
+        weight_decay: Bool = True,
+    ):
+        self.name = name
+        self.dtype = dtype
+        self.shape = shape
+        self.trainable = trainable
+        self.weight_decay = weight_decay
 
     def __eq__(self, other: Self) -> Bool:
         return self.name == other.name

@@ -151,5 +151,46 @@ def test_operate_on_reference() raises:
         assert_tensors_equal(c[s1], t1_expected)
 
 
+def test_sparse_lookup_clear_and_copy() raises:
+    comptime shape = TensorShape(1, 4)
+    var s0 = Symbol(0, dtype, shape, True)
+    var s5 = Symbol(5, dtype, shape, True)
+    var s42 = Symbol(42, dtype, shape, True)
+
+    var t0 = Tensor[dtype](shape)
+    var t5 = Tensor[dtype](shape)
+    var t42 = Tensor[dtype](shape)
+    fill(t0, 1.0)
+    fill(t5, 5.0)
+    fill(t42, 42.0)
+
+    var c = Collection(capacity=2)
+    c.append(t0^, s0)
+    c.append(t5^, s5)
+    c.append(t42^, s42)
+
+    assert_equal(c.get_index(0), 0)
+    assert_equal(c.get_index(5), 1)
+    assert_equal(c.get_index(42), 2)
+    assert_equal(c.get_index(1), -1)
+    assert_equal(c.get_index(99), -1)
+
+    var exp42 = Tensor[dtype](shape)
+    fill(exp42, 42.0)
+    assert_tensors_equal(c[s42], exp42)
+
+    # Copy isolation: mutating a copy leaves original untouched.
+    var copy_c = c.copy()
+    fill(copy_c[s5], 99.0)
+    var exp5 = Tensor[dtype](shape)
+    fill(exp5, 5.0)
+    assert_tensors_equal(c[s5], exp5)
+
+    copy_c.clear()
+    assert_equal(len(copy_c), 0)
+    assert_equal(copy_c.get_index(5), -1)
+    assert_tensors_equal(c[s5], exp5)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

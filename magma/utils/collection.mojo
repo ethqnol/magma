@@ -7,7 +7,6 @@ from std.memory import (
     unsafe_memset_zero,
 )
 from std.os import abort
-from std.sys.info import simd_width_of
 
 from magma import Symbol, Tensor, dtype
 
@@ -19,6 +18,7 @@ struct Collection(Copyable, Movable, Sized):
     var capacity: Int
     var data: Allocation[Tensor[dtype]]
     var symbols: Allocation[UInt32]
+    var index_map: List[Int]
 
     @inline(.nodebug)
     def __init__(out self, *, capacity: Int = 1):
@@ -28,6 +28,7 @@ struct Collection(Copyable, Movable, Sized):
         self.capacity = cap
         self.data = alloc(Layout[Tensor[dtype]](count=cap))
         self.symbols = alloc(Layout[UInt32](count=cap))
+        self.index_map = List[Int](capacity=cap)
 
     @inline(.nodebug)
     def __init__(out self, *, deinit move: Self):
@@ -36,6 +37,7 @@ struct Collection(Copyable, Movable, Sized):
         self.capacity = move.capacity
         self.data = move.data^
         self.symbols = move.symbols^
+        self.index_map = move.index_map^
 
     @inline(.nodebug)
     def __init__(out self, *, copy: Self):
@@ -44,6 +46,7 @@ struct Collection(Copyable, Movable, Sized):
         self.size = copy.size
         self.data = alloc(Layout[Tensor[dtype]](count=copy.capacity))
         self.symbols = alloc(Layout[UInt32](count=copy.capacity))
+        self.index_map = copy.index_map.copy()
         unsafe_memcpy(
             dest=self.symbols.unsafe_ptr(),
             src=copy.symbols.unsafe_ptr(),
@@ -103,29 +106,28 @@ struct Collection(Copyable, Movable, Sized):
     @inline(.nodebug)
     def append(mut self, var value: Tensor[dtype], symbol_name: UInt32):
         """Appends a tensor and its associated symbol name to the Collection."""
+        var sym_idx = Int(symbol_name)
+        if sym_idx < len(self.index_map) and self.index_map[sym_idx] >= 0:
+            var existing = self.index_map[sym_idx]
+            self.data.unsafe_ptr().unsafe_offset(existing)[] = value^
+            return
+
+        while len(self.index_map) <= sym_idx:
+            self.index_map.append(-1)
+
         if self.size >= self.capacity:
             self._realloc(max(1, self.capacity * 2))
         self.data.unsafe_ptr().unsafe_offset(self.size).unsafe_write(value^)
         self.symbols.unsafe_ptr()[unsafe_offset=self.size] = symbol_name
+        self.index_map[sym_idx] = self.size
         self.size += 1
 
     @inline(.nodebug)
     def get_index(self, symbol_name: UInt32) -> Int:
         """Returns the index of the tensor with the given symbol name."""
-        comptime factor = 8
-        var sym_ptr = self.symbols.unsafe_ptr()
-        var vec_limit = (self.size // factor) * factor
-
-        for i in range(0, vec_limit, factor):
-            var elems = sym_ptr.unsafe_load[width=factor](i).eq(symbol_name)
-            for j in range(factor):
-                if elems[j]:
-                    return i + j
-
-        for i in range(vec_limit, self.size):
-            if sym_ptr[unsafe_offset=i] == symbol_name:
-                return i
-
+        var sym_idx = Int(symbol_name)
+        if sym_idx < len(self.index_map):
+            return self.index_map[sym_idx]
         return -1
 
     def __getitem__(ref self, symbol: Symbol) -> ref[self] Tensor[dtype]:
@@ -175,6 +177,7 @@ struct Collection(Copyable, Movable, Sized):
         for i in range(self.size):
             _ = ptr.unsafe_offset(i).unsafe_take_pointee()
         unsafe_memset_zero(self.symbols.unsafe_ptr(), self.capacity)
+        self.index_map.clear()
         self.size = 0
 
     @inline(.nodebug)

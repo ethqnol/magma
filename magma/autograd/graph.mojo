@@ -39,8 +39,11 @@ struct Graph(Copyable, Movable):
         var data: Optional[Param] = None,
         trainable: Bool = False,
         is_input: Bool = False,
+        weight_decay: Bool = True,
     ) -> Symbol:
-        var symbol = Symbol(self.symbol_count, dtype, shape, trainable)
+        var symbol = Symbol(
+            self.symbol_count, dtype, shape, trainable, weight_decay
+        )
         self.symbol_count += 1
 
         if is_input:
@@ -54,26 +57,42 @@ struct Graph(Copyable, Movable):
         return symbol
 
     def input(mut self, shape: TensorShape, trainable: Bool = False) -> Symbol:
-        return self.create_symbol(shape, trainable=trainable, is_input=True)
+        return self.create_symbol(
+            shape, trainable=trainable, is_input=True, weight_decay=False
+        )
 
     def param(
         mut self,
         shape: TensorShape,
         var init: Param,
         trainable: Bool = True,
+        weight_decay: Bool = True,
     ) -> Symbol:
-        return self.create_symbol(shape, init^, trainable)
+        return self.create_symbol(
+            shape, init^, trainable, weight_decay=weight_decay
+        )
 
-    def param(mut self, shape: TensorShape, trainable: Bool = True) -> Symbol:
-        return self.create_symbol(shape, trainable=trainable)
+    def param(
+        mut self,
+        shape: TensorShape,
+        trainable: Bool = True,
+        weight_decay: Bool = True,
+    ) -> Symbol:
+        return self.create_symbol(
+            shape, trainable=trainable, weight_decay=weight_decay
+        )
 
     def scalar(mut self, value: Scalar[dtype]) -> Symbol:
-        return self.create_symbol(TensorShape(1), Param(value), trainable=False)
+        return self.create_symbol(
+            TensorShape(1), Param(value), trainable=False, weight_decay=False
+        )
 
     def constant(
         mut self, shape: TensorShape, var data: List[Scalar[dtype]]
     ) -> Symbol:
-        return self.create_symbol(shape, Param(data^), trainable=False)
+        return self.create_symbol(
+            shape, Param(data^), trainable=False, weight_decay=False
+        )
 
     def out(mut self, symbol: Symbol):
         self.outputs.append(symbol)
