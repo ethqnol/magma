@@ -1,8 +1,8 @@
 from testing import assert_equal, assert_true
 from utils.index import IndexList
 
-from basalt.nn import TensorShape
-from basalt.autograd.attributes import Attribute
+from magma.nn import TensorShape
+from magma.autograd.attributes import Attribute
 
 
 fn test_attribute_key() raises:

@@ -3,10 +3,10 @@ from python import Python
 from testing import assert_almost_equal
 from utils.index import IndexList
 
-from basalt import dtype
-from basalt.autograd import Graph, OP
-from basalt.autograd.attributes import AttributeVector, Attribute
-from basalt.nn import (
+from magma import dtype
+from magma.autograd import Graph, OP
+from magma.autograd.attributes import AttributeVector, Attribute
+from magma.nn import (
     Tensor,
     TensorShape,
     Model,
@@ -15,7 +15,7 @@ from basalt.nn import (
     CrossEntropyLoss,
     optim,
 )
-from basalt.autograd.params import Param
+from magma.autograd.params import Param
 
 from tests import assert_tensors_equal, to_numpy, to_tensor
 

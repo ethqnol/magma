@@ -1,11 +1,11 @@
 from math import log, exp
 from testing import assert_equal
 
-from basalt import dtype, nelts
-from basalt.autograd.attributes import AttributeVector, Attribute
-from basalt.autograd import OP
-from basalt.nn import Tensor, TensorShape
-from basalt.utils.tensorutils import fill, tsum
+from magma import dtype, nelts
+from magma.autograd.attributes import AttributeVector, Attribute
+from magma.autograd import OP
+from magma.nn import Tensor, TensorShape
+from magma.utils.tensorutils import fill, tsum
 
 
 from tests import (

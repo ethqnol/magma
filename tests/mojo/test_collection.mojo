@@ -1,10 +1,10 @@
 from testing import assert_equal
 
-from basalt import dtype
-from basalt.nn import Tensor, TensorShape
-from basalt.autograd import Symbol
-from basalt.utils.collection import Collection
-from basalt.utils.tensorutils import fill
+from magma import dtype
+from magma.nn import Tensor, TensorShape
+from magma.autograd import Symbol
+from magma.utils.collection import Collection
+from magma.utils.tensorutils import fill
 
 from tests import assert_tensors_equal
 

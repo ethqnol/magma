@@ -2,12 +2,12 @@ from python.python import Python
 from collections import OptionalReg
 from testing import assert_equal, assert_almost_equal
 
-from basalt import dtype
-from basalt.autograd import Graph, OP
-from basalt.autograd.ops.ops import backward_op
-from basalt.autograd.attributes import AttributeVector
-from basalt.nn import Tensor, TensorShape, Model
-from basalt.utils.tensor_creation_utils import to_numpy, to_tensor
+from magma import dtype
+from magma.autograd import Graph, OP
+from magma.autograd.ops.ops import backward_op
+from magma.autograd.attributes import AttributeVector
+from magma.nn import Tensor, TensorShape, Model
+from magma.utils.tensor_creation_utils import to_numpy, to_tensor
 
 
 # The below regex should be used to convert deprecated calls

@@ -1,11 +1,11 @@
 from math import exp, log
 from utils.index import IndexList
 
-from basalt import dtype, nelts
-from basalt.autograd import OP
-from basalt.autograd.attributes import Attribute, AttributeVector
-from basalt.utils.tensorutils import fill
-from basalt.nn import Tensor, TensorShape
+from magma import dtype, nelts
+from magma.autograd import OP
+from magma.autograd.attributes import Attribute, AttributeVector
+from magma.utils.tensorutils import fill
+from magma.nn import Tensor, TensorShape
 
 from tests import test_unary_op, test_binary_op, test_ternary_op
 

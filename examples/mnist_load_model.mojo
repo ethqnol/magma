@@ -1,12 +1,12 @@
 from time.time import monotonic as now
 from pathlib import Path
 
-import basalt.nn as nn
-from basalt import Tensor, TensorShape
-from basalt import Graph, Symbol, OP, dtype
-from basalt.utils.datasets import MNIST
-from basalt.utils.dataloader import DataLoader
-from basalt.autograd.attributes import AttributeVector, Attribute
+import magma.nn as nn
+from magma import Tensor, TensorShape
+from magma import Graph, Symbol, OP, dtype
+from magma.utils.datasets import MNIST
+from magma.utils.dataloader import DataLoader
+from magma.autograd.attributes import AttributeVector, Attribute
 
 
 # def plot_image(data: Tensor, num: Int):

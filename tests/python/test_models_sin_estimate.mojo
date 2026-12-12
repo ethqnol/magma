@@ -4,11 +4,11 @@ from utils.numerics import max_finite
 from testing import assert_almost_equal
 import math
 
-from basalt import dtype
-from basalt.autograd import Graph, OP
-from basalt.nn import Tensor, TensorShape, Model, ReLU, MSELoss, optim
-from basalt.utils.rand_utils import MersenneTwister
-from basalt.autograd.params import Param
+from magma import dtype
+from magma.autograd import Graph, OP
+from magma.nn import Tensor, TensorShape, Model, ReLU, MSELoss, optim
+from magma.utils.rand_utils import MersenneTwister
+from magma.autograd.params import Param
 
 from tests import to_numpy, to_tensor
 

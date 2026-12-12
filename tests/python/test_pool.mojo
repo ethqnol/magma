@@ -3,12 +3,12 @@ from python.python import Python
 from testing import assert_equal
 from utils.index import IndexList
 
-from basalt import dtype, nelts
-from basalt.autograd import Graph, OP
-from basalt.autograd.ops.pool import MAXPOOL2D
-from basalt.autograd.ops.conv import get_result_shape
-from basalt.autograd.attributes import Attribute, AttributeVector
-from basalt.nn import Tensor, TensorShape, Model
+from magma import dtype, nelts
+from magma.autograd import Graph, OP
+from magma.autograd.ops.pool import MAXPOOL2D
+from magma.autograd.ops.conv import get_result_shape
+from magma.autograd.attributes import Attribute, AttributeVector
+from magma.nn import Tensor, TensorShape, Model
 
 from tests import assert_tensors_equal, to_numpy, to_tensor
 

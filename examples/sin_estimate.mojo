@@ -2,11 +2,11 @@ from random import rand
 from time.time import monotonic as now
 import math
 
-import basalt.nn as nn
-from basalt import Tensor, TensorShape
-from basalt import dtype
-from basalt import Graph, Symbol, OP
-from basalt.utils.tensorutils import fill
+import magma.nn as nn
+from magma import Tensor, TensorShape
+from magma import dtype
+from magma import Graph, Symbol, OP
+from magma.utils.tensorutils import fill
 
 
 fn create_simple_nn(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:

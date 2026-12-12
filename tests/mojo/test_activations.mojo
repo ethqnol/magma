@@ -1,7 +1,7 @@
 from testing import assert_equal
 
-from basalt import dtype
-from basalt.nn import (
+from magma import dtype
+from magma.nn import (
     Tensor,
     TensorShape,
     Model,
@@ -12,8 +12,8 @@ from basalt.nn import (
     Sigmoid,
     Tanh,
 )
-from basalt.autograd import Graph, Symbol
-from basalt.utils.tensorutils import fill
+from magma.autograd import Graph, Symbol
+from magma.utils.tensorutils import fill
 
 from tests import assert_tensors_equal
 

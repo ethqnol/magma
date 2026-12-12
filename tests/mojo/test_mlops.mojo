@@ -1,9 +1,9 @@
 from utils.index import IndexList
 
-from basalt import dtype, nelts
-from basalt.autograd import OP
-from basalt.autograd.attributes import AttributeVector, Attribute
-from basalt.autograd.ops.mlops import (
+from magma import dtype, nelts
+from magma.autograd import OP
+from magma.autograd.attributes import AttributeVector, Attribute
+from magma.autograd.ops.mlops import (
     SIGMOID,
     RELU,
     LEAKYRELU,
@@ -12,8 +12,8 @@ from basalt.autograd.ops.mlops import (
     SQUEEZE,
     UNSQUEEZE,
 )
-from basalt.nn import Tensor, TensorShape
-from basalt.utils.tensorutils import fill
+from magma.nn import Tensor, TensorShape
+from magma.utils.tensorutils import fill
 
 from tests import (
     assert_tensors_equal,

@@ -1,8 +1,8 @@
 from python.python import Python, PythonObject
 from testing import assert_true
 
-from basalt.nn import Tensor, TensorShape
-from basalt.utils.tensorutils import broadcast_shapes
+from magma.nn import Tensor, TensorShape
+from magma.utils.tensorutils import broadcast_shapes
 
 
 fn to_tensor_shape(owned shape: PythonObject) raises -> TensorShape:

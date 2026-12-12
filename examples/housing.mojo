@@ -1,11 +1,11 @@
 from time.time import monotonic as now
 
-import basalt.nn as nn
-from basalt import Tensor, TensorShape
-from basalt import Graph, Symbol, OP
-from basalt.utils.datasets import BostonHousing
-from basalt.utils.dataloader import DataLoader
-from basalt.nn.model import Parameters
+import magma.nn as nn
+from magma import Tensor, TensorShape
+from magma import Graph, Symbol, OP
+from magma.utils.datasets import BostonHousing
+from magma.utils.dataloader import DataLoader
+from magma.nn.model import Parameters
 
 
 fn linear_regression(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:

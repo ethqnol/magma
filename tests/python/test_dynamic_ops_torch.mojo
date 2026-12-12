@@ -1,10 +1,10 @@
 from random import rand
 from python.python import Python, PythonObject
 
-from basalt import dtype, nelts
-from basalt.autograd import Graph, Symbol, OP
-from basalt.autograd.attributes import Attribute, AttributeVector
-from basalt.nn import Model, Tensor, TensorShape
+from magma import dtype, nelts
+from magma.autograd import Graph, Symbol, OP
+from magma.autograd.attributes import Attribute, AttributeVector
+from magma.nn import Model, Tensor, TensorShape
 
 from tests import (
     assert_tensors_equal,

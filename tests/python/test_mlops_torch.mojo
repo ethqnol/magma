@@ -3,10 +3,10 @@ from utils.numerics import min_finite, max_finite
 from collections.optional import OptionalReg, Optional
 from python.python import Python, PythonObject
 
-from basalt import dtype, nelts
-from basalt.autograd import OP
-from basalt.autograd.attributes import Attribute, AttributeVector
-from basalt.nn import Tensor, TensorShape
+from magma import dtype, nelts
+from magma.autograd import OP
+from magma.autograd.attributes import Attribute, AttributeVector
+from magma.nn import Tensor, TensorShape
 
 from tests import (
     assert_tensors_equal,

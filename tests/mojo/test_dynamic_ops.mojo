@@ -1,8 +1,8 @@
-from basalt import dtype, nelts
-from basalt.autograd import Graph, Symbol, OP
-from basalt.autograd.ops.dynamics import CONCAT, SPLIT
-from basalt.nn import Model, Tensor, TensorShape
-from basalt.utils.tensorutils import fill
+from magma import dtype, nelts
+from magma.autograd import Graph, Symbol, OP
+from magma.autograd.ops.dynamics import CONCAT, SPLIT
+from magma.nn import Model, Tensor, TensorShape
+from magma.utils.tensorutils import fill
 
 from tests import assert_tensors_equal, create_graph_concat, create_graph_split
 

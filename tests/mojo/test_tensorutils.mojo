@@ -4,9 +4,9 @@ from math import sqrt, exp
 
 from utils.index import IndexList
 
-from basalt import dtype, nelts
-from basalt.autograd.ops.matmul import dot
-from basalt.utils.tensorutils import (
+from magma import dtype, nelts
+from magma.autograd.ops.matmul import dot
+from magma.utils.tensorutils import (
     fill,
     elwise_transform,
     elwise_pow,
@@ -21,8 +21,8 @@ from basalt.utils.tensorutils import (
     tmax,
     transpose,
 )
-from basalt.nn import Tensor, TensorShape
-from basalt.utils.math_util import add, sub, mul, div, round_simd
+from magma.nn import Tensor, TensorShape
+from magma.utils.math_util import add, sub, mul, div, round_simd
 
 from tests import assert_tensors_equal
 

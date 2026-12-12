@@ -1,9 +1,9 @@
 from testing import assert_equal, assert_almost_equal
 
-from basalt import dtype, nelts
-from basalt.autograd import Graph, Symbol, OP
-from basalt.nn import Model, Tensor, TensorShape, MSELoss, CrossEntropyLoss
-from basalt.utils.tensorutils import fill
+from magma import dtype, nelts
+from magma.autograd import Graph, Symbol, OP
+from magma.nn import Model, Tensor, TensorShape, MSELoss, CrossEntropyLoss
+from magma.utils.tensorutils import fill
 
 
 fn test_MSE_perfect() raises:

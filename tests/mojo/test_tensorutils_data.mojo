@@ -1,7 +1,7 @@
-from basalt import dtype, nelts
-from basalt.nn import Tensor, TensorShape
-from basalt.utils.tensorutils import fill, elwise_op, accumulate_op
-from basalt.utils.math_util import add
+from magma import dtype, nelts
+from magma.nn import Tensor, TensorShape
+from magma.utils.tensorutils import fill, elwise_op, accumulate_op
+from magma.utils.math_util import add
 
 from utils.index import IndexList
 
