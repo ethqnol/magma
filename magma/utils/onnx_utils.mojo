@@ -1,24 +1,20 @@
-from python import Python, PythonObject
-from pathlib import Path
-from collections import Set
+from std.collections import Set
+from std.pathlib import Path
+from std.python import Python, PythonObject
 
+from magma.autograd.attributes import Attribute, AttributeType
+from magma.autograd.graph import Graph, Node
+from magma.autograd.ops import OP
 from magma.nn.model import Parameters
 from magma.nn.tensor import Tensor, TensorShape
-from magma.autograd.attributes import Attribute, AttributeType
-from magma.autograd.ops import OP
-from magma.autograd.graph import Node
 
-from .tensor_creation_utils import to_numpy, copy_np_data
-
-# NOTE: Maybe we could create our own model representation and from there convert to onnx or others (well we already have it in reallity)
-# NOTE: Torch doesn't import onnx, need onnx2torch and it doesn't support operators like reshape?
+from .tensor_creation_utils import copy_np_data, to_numpy
 
 
-fn make_onnx_attribute(op: OP, attr: Attribute) raises -> PythonObject:
-    var onnx = Python.import_module("onnx")
+def make_onnx_attribute(op: OP, attr: Attribute) raises -> PythonObject:
     var onnx_helper = Python.import_module("onnx.helper")
 
-    var attr_name = str(attr.name)
+    var attr_name = String(attr.name)
     var attr_value: PythonObject
 
     if attr.type == AttributeType.FLOAT:
@@ -29,7 +25,7 @@ fn make_onnx_attribute(op: OP, attr: Attribute) raises -> PythonObject:
         attr_value = attr.to_string()
     elif attr.type == AttributeType.INTS:
         var temp = attr.to_shape()
-        var shape = PythonObject([])
+        var shape = Python.list()
         for i in range(temp.rank()):
             shape.append(temp[i])
         attr_value = shape
@@ -46,17 +42,16 @@ fn make_onnx_attribute(op: OP, attr: Attribute) raises -> PythonObject:
         elif attr_name == "padding":
             attr_name = "pads"
         else:
-            raise Error("Unsupported attribute name for operator " + str(op))
+            raise Error(t"Unsupported attribute name for operator {op}")
 
     if (op == OP.CONV2D or op == OP.MAXPOOL2D) and attr_name == "pads":
-        # Special case for pads in conv and maxpool, onnx wants pads to be [x1_begin, x2_begin…x1_end, x2_end,…],
         attr_value.append(attr_value[0])
         attr_value.append(attr_value[1])
 
     return onnx_helper.make_attribute(attr_name, attr_value)
 
 
-fn make_onnx_operator_type(op_type: OP) raises -> String:
+def make_onnx_operator_type(op_type: OP) raises -> String:
     if op_type == OP.ADD:
         return "Add"
     elif op_type == OP.SUB:
@@ -72,15 +67,17 @@ fn make_onnx_operator_type(op_type: OP) raises -> String:
     elif op_type == OP.LOG:
         return "Log"
     elif op_type == OP.SUM:
-        # Special case, axis isn't an attribute, instead it is an input, because it can be dynamic
-        raise Error(str(op_type) + " is not supported right now for conversion to onnx")
-        # return "ReduceSum"
+        raise Error(
+            t"{op_type} is not supported right now for conversion to onnx"
+        )
     elif op_type == OP.MEAN:
-        raise Error(str(op_type) + " is not supported right now for conversion to onnx")
-        # return "ReduceMean"
+        raise Error(
+            t"{op_type} is not supported right now for conversion to onnx"
+        )
     elif op_type == OP.MAX:
-        raise Error(str(op_type) + " is not supported right now for conversion to onnx")
-        # return "ReduceMax"
+        raise Error(
+            t"{op_type} is not supported right now for conversion to onnx"
+        )
     elif op_type == OP.CONV2D:
         return "Conv"
     elif op_type == OP.MAXPOOL2D:
@@ -108,18 +105,17 @@ fn make_onnx_operator_type(op_type: OP) raises -> String:
     elif op_type == OP.CLIP:
         return "Clip"
     elif op_type == OP.FMA:
-        raise Error(str(op_type) + " operator is not supported in onnx")
+        raise Error(t"{op_type} operator is not supported in onnx")
     else:
-        raise Error("Unsupported operator type " + str(op_type))
+        raise Error(t"Unsupported operator type {op_type}")
 
 
 # --- Loader and exporter ---
-fn load_onnx_model(
-    model_path: Path, inout model_parameters: Parameters, g: Graph
+def load_onnx_model(
+    model_path: Path, mut model_parameters: Parameters, g: Graph
 ) raises:
-    # Simple onnx data loader where we load the data in order (so we need to have the correct order of the weights and biases in the model. We don't use the names for the loading)
     var onnx = Python.import_module("onnx")
-    var onnx_model = onnx.load(str(model_path))
+    var onnx_model = onnx.load(String(model_path))
 
     for i in range(len(onnx_model.graph.initializer)):
         var tensor = onnx_model.graph.initializer[i]
@@ -131,18 +127,14 @@ fn load_onnx_model(
         ):
             var data_np = onnx.numpy_helper.to_array(tensor)
 
-            # Get the shape of data onnx
             var temp = List[Int]()
             for j in range(len(data_np.shape)):
-                temp.append(int(float(data_np.shape[j])))
+                temp.append(Int(py=data_np.shape[j]))
             var data_shape = TensorShape(temp)
 
-            # Compare the shape of the data with the shape of the model tensor
             var model_tensor_shape = g.params.symbols[i].shape
 
             if data_shape != model_tensor_shape:
-                # check if the shape is transposed (reversed), we do this comparison because torch can save sove weights transposed (like gemm operator)
-
                 var raise_error_flag = True
                 if data_shape.rank() == model_tensor_shape.rank():
                     var count = 0
@@ -155,18 +147,14 @@ fn load_onnx_model(
                         count += 1
 
                     if count == model_tensor_shape.rank():
-                        print("Transposing tensor before copying " + str(i))
+                        print(t"Transposing tensor before copying {i}")
                         raise_error_flag = False
                         data_np = data_np.transpose()
 
                 if raise_error_flag:
                     raise Error(
-                        "Shape mismatch for tensor "
-                        + str(i)
-                        + ". Expected shape: "
-                        + str(model_tensor_shape)
-                        + ", got shape: "
-                        + str(data_shape)
+                        t"Shape mismatch for tensor {i}. Expected shape:"
+                        t" {model_tensor_shape}, got shape: {data_shape}"
                     )
 
             copy_np_data(model_parameters.tensors[g.params.symbols[i]], data_np)
@@ -174,108 +162,96 @@ fn load_onnx_model(
             raise Error("Unsupported data type")
 
 
-fn create_attributes_and_constant_inputs(node: Node, node_number: Int) raises -> (List[PythonObject], List[PythonObject]):
+def create_attributes_and_constant_inputs(
+    node: Node, node_number: Int
+) raises -> Tuple[List[PythonObject], List[PythonObject]]:
     var onnx = Python.import_module("onnx")
     var np = Python.import_module("numpy")
 
     var attributes = List[PythonObject]()
     var inputs = List[PythonObject]()
 
+    def to_np_array(attr: Attribute) raises -> PythonObject:
+        if attr.type != AttributeType.INTS:
+            raise Error("Attribute is not a shape")
+
+        var shape = attr.to_shape()
+        var values_np = Python.list()
+        for j in range(shape.rank()):
+            values_np.append(shape[j])
+
+        var np_array = np.array(values_np, dtype=np.int64)
+        return onnx.numpy_helper.from_array(np_array)
+
     for i in range(len(node.attributes)):
         var attr = node.attributes[i]
 
-        @parameter
-        fn to_np_array(attr: Attribute) raises -> PythonObject:
-            if not attr.type == AttributeType.INTS:
-                raise Error("Attribute is not a shape")
-
-            var values_np: PythonObject
-            if attr.type == AttributeType.INTS:
-                var shape = attr.to_shape()
-                values_np = PythonObject([])
-                for j in range(shape.rank()):
-                    values_np.append(shape[j])
-            elif attr.type == AttributeType.FLOAT:
-                values_np = attr.to_scalar[DType.float64]()
-            elif attr.type == AttributeType.INT:
-                values_np = attr.to_int()
-            else:
-                raise Error("Unsupported attribute type")
-
-            var np_array = np.array(values_np, dtype=np.int64)
-
-            return onnx.numpy_helper.from_array(np_array)
-        
-        # Special cases where attributes are considered as inputs, so we create Constant inputs
         if node.operator == OP.RESHAPE:
-            if str(attr.name) == "shape":
-                var outputs = PythonObject([])
-                outputs.append(str(node.operator) + "_" + str(attr.name) + "_" + str(node_number))
+            if String(attr.name) == "shape":
+                var outputs = Python.list(
+                    t"{node.operator}_{attr.name}_{node_number}"
+                )
                 var temp_node = onnx.helper.make_node(
                     op_type="Constant",
-                    inputs=[],
+                    inputs=Python.list(),
                     outputs=outputs,
                     value=to_np_array(attr),
                 )
-
                 inputs.append(temp_node)
         elif node.operator == OP.CLIP:
-            if str(attr.name) == "min" or str(attr.name) == "max":
-                var outputs = PythonObject([])
-                outputs.append(str(node.operator) + "_" + str(attr.name) + "_" + str(node_number))
+            if String(attr.name) == "min" or String(attr.name) == "max":
+                var outputs = Python.list(
+                    t"{node.operator}_{attr.name}_{node_number}"
+                )
                 var temp_node = onnx.helper.make_node(
                     op_type="Constant",
-                    inputs=[],
+                    inputs=Python.list(),
                     outputs=outputs,
                     value=to_np_array(attr),
                 )
-
                 inputs.append(temp_node)
         elif node.operator == OP.SQUEEZE or node.operator == OP.UNSQUEEZE:
-            if str(attr.name) == "dims":
-                var outputs = PythonObject([])
-                outputs.append(str(node.operator) + "_" + str(attr.name) + "_" + str(node_number))
+            if String(attr.name) == "dims":
+                var outputs = Python.list(
+                    t"{node.operator}_{attr.name}_{node_number}"
+                )
                 var temp_node = onnx.helper.make_node(
                     op_type="Constant",
-                    inputs=[],
+                    inputs=Python.list(),
                     outputs=outputs,
                     value=to_np_array(attr),
                 )
-
                 inputs.append(temp_node)
         else:
             var attr_value = make_onnx_attribute(node.operator, attr)
-
             attributes.append(attr_value)
 
-    return (attributes, inputs)
+    return (attributes^, inputs^)
 
 
-fn export_onnx_model(model_path: Path, inout model_parameters: Parameters, g: Graph) raises:
-    # Create onnx model with data and nodes
+def export_onnx_model(
+    model_path: Path, mut model_parameters: Parameters, g: Graph
+) raises:
     var onnx = Python.import_module("onnx")
     var onnx_helper = Python.import_module("onnx.helper")
 
     var graph = onnx_helper.make_graph(
-        nodes=[],
+        nodes=Python.list(),
         name="magma_model",
-        inputs=[],
-        outputs=[],
-        initializer=[],
-        value_info=[],
+        inputs=Python.list(),
+        outputs=Python.list(),
+        initializer=Python.list(),
+        value_info=Python.list(),
     )
 
     var visited = Set[String]()
 
-    # Create onnx initializers
     for i in range(len(g.params.symbols)):
         var tensor = g.params.symbols[i]
-        var tensor_data = model_parameters.tensors[tensor]
-        var tensor_np = to_numpy(tensor_data)
+        var tensor_np = to_numpy(model_parameters.tensors[tensor])
 
-        # Create onnx tensor
         var onnx_tensor_data = onnx_helper.make_tensor(
-            name=str(tensor.name),
+            name=String(tensor.name),
             data_type=onnx.TensorProto.FLOAT,
             dims=tensor_np.shape,
             vals=tensor_np,
@@ -283,45 +259,42 @@ fn export_onnx_model(model_path: Path, inout model_parameters: Parameters, g: Gr
 
         graph.initializer.append(onnx_tensor_data)
 
-    # Create onnx nodes
     for i in range(len(g.nodes)):
-        var node = g.nodes[i]
+        ref node = g.nodes[i]
 
         var op_type = make_onnx_operator_type(node.operator)
-        var inputs = PythonObject([])
-        var outputs = PythonObject([])
-        var name = str(node.operator) + "_node" + str(i)
+        var inputs = Python.list()
+        var outputs = Python.list()
+        var name = t"{node.operator}_node{i}"
 
         for j in range(len(node.inputs)):
-            inputs.append(str(node.inputs[j].name))
+            inputs.append(String(node.inputs[j].name))
         for j in range(len(node.outputs)):
-            outputs.append(str(node.outputs[j].name))
+            var out_name = String(node.outputs[j].name)
+            outputs.append(out_name)
 
-            # Process intermediate
-            if str(node.outputs[j].name) not in visited:
-                visited.add(str(node.outputs[j].name))
+            if out_name not in visited:
+                visited.add(out_name)
                 var intermediate_tensor = node.outputs[j]
                 var intermediate_shape = intermediate_tensor.shape
 
-                var name = str(intermediate_tensor.name)
-                var dtype = onnx.TensorProto.FLOAT  # TODO
-                var shape = PythonObject([])
-                for j in range(intermediate_shape.rank()):
-                    shape.append(intermediate_shape[j])
+                var dtype_proto = onnx.TensorProto.FLOAT
+                var shape = Python.list()
+                for k in range(intermediate_shape.rank()):
+                    shape.append(intermediate_shape[k])
 
-                # Create onnx tensor information
-                var onnx_output = onnx_helper.make_tensor_value_info(name, dtype, shape)
+                var onnx_output = onnx_helper.make_tensor_value_info(
+                    out_name, dtype_proto, shape
+                )
                 graph.value_info.append(onnx_output)
 
-        # Process attributes
-        var attributes_and_inputs = create_attributes_and_constant_inputs(node, i)
-        var attributes = attributes_and_inputs[0]
-        var inputs_constant = attributes_and_inputs[1]
+        var attributes, inputs_constant = create_attributes_and_constant_inputs(
+            node, i
+        )
         for j in range(len(inputs_constant)):
             inputs.append(inputs_constant[j].output[0])
             graph.node.append(inputs_constant[j])
 
-        # Create onnx node
         var onnx_node = onnx_helper.make_node(
             op_type,
             inputs,
@@ -329,43 +302,41 @@ fn export_onnx_model(model_path: Path, inout model_parameters: Parameters, g: Gr
             name,
         )
         for attribute in attributes:
-            onnx_node.attribute.append(attribute[])
+            onnx_node.attribute.append(attribute)
 
         graph.node.append(onnx_node)
 
-    # Create onnx inputs
     for i in range(len(g.inputs)):
         var input_tensor = g.inputs[i]
         var input_shape = input_tensor.shape
 
-        var name = str(input_tensor.name)
-        var dtype = onnx.TensorProto.FLOAT  # TODO
-        var shape = PythonObject([])
+        var name = String(input_tensor.name)
+        var dtype_proto = onnx.TensorProto.FLOAT
+        var shape = Python.list()
         for j in range(input_shape.rank()):
             shape.append(input_shape[j])
 
-        # Create onnx tensor information
-        var onnx_input = onnx_helper.make_tensor_value_info(name, dtype, shape)
+        var onnx_input = onnx_helper.make_tensor_value_info(
+            name, dtype_proto, shape
+        )
         graph.input.append(onnx_input)
 
-    # Create onnx outputs
     for i in range(len(g.outputs)):
         var output_tensor = g.outputs[i]
         var output_shape = output_tensor.shape
 
-        var name = str(output_tensor.name)
-        var dtype = onnx.TensorProto.FLOAT  # TODO
-        var shape = PythonObject([])
+        var name = String(output_tensor.name)
+        var dtype_proto = onnx.TensorProto.FLOAT
+        var shape = Python.list()
         for j in range(output_shape.rank()):
             shape.append(output_shape[j])
 
-        # Create onnx tensor information
-        var onnx_output = onnx_helper.make_tensor_value_info(name, dtype, shape)
+        var onnx_output = onnx_helper.make_tensor_value_info(
+            name, dtype_proto, shape
+        )
         graph.output.append(onnx_output)
 
-    # Create onnx model
     var onnx_model = onnx_helper.make_model(graph, producer_name="magma")
 
-    # Save onnx model
     onnx.checker.check_model(onnx_model)
-    onnx.save(onnx_model, str(model_path))
+    onnx.save(onnx_model, String(model_path))

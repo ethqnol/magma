@@ -1,166 +1,185 @@
-from memory.unsafe_pointer import UnsafePointer
-from memory import memset_zero, memcpy
+from std.memory import (
+    Allocation,
+    Layout,
+    alloc,
+    dealloc,
+    unsafe_memcpy,
+    unsafe_memset_zero,
+)
+from std.os import abort
+from std.sys.info import simd_width_of
 
-from magma import Tensor, Symbol
+from magma import Symbol, Tensor, dtype
 
 
-struct Collection(CollectionElement, Sized):
-    """
-    A collection of tensors with associated symbols.
-    """
+struct Collection(Copyable, Movable, Sized):
+    """A collection of tensors with associated symbols."""
 
     var size: Int
     var capacity: Int
-    var data: UnsafePointer[Tensor[dtype]]
-    var symbols: UnsafePointer[Scalar[DType.uint32]]
+    var data: Allocation[Tensor[dtype]]
+    var symbols: Allocation[UInt32]
 
-    @always_inline("nodebug")
-    fn __init__(inout self, *, capacity: Int = 1):
-        """
-        Initializes a new Collection with the given capacity.
-        """
+    @inline(.nodebug)
+    def __init__(out self, *, capacity: Int = 1):
+        """Initializes a new Collection with the given capacity."""
+        var cap = max(1, capacity)
         self.size = 0
-        self.capacity = capacity
-        self.data = UnsafePointer[Tensor[dtype]].alloc(capacity)
-        UnsafePointer.init_pointee_move((self.data + self.size), Tensor[dtype]())
-        self.symbols = UnsafePointer[Scalar[DType.uint32]].alloc(capacity)
+        self.capacity = cap
+        self.data = alloc(Layout[Tensor[dtype]](count=cap))
+        self.symbols = alloc(Layout[UInt32](count=cap))
 
-    @always_inline("nodebug")
-    fn __moveinit__(inout self, owned existing: Self):
-        """
-        Move initializes a Collection from an existing one.
-        """
-        self.size = existing.size
-        self.capacity = existing.capacity
-        self.data = existing.data
-        self.symbols = existing.symbols
+    @inline(.nodebug)
+    def __init__(out self, *, deinit move: Self):
+        """Move initializes a Collection from an existing one."""
+        self.size = move.size
+        self.capacity = move.capacity
+        self.data = move.data^
+        self.symbols = move.symbols^
 
-    @always_inline("nodebug")
-    fn __copyinit__(inout self, existing: Self):
-        """
-        Copy initializes a Collection from an existing one.
-        """
-        self.capacity = existing.capacity
-        self.size = existing.size
-        self.data = UnsafePointer[Tensor[dtype]].alloc(existing.capacity)
-        self.symbols = UnsafePointer[Scalar[DType.uint32]].alloc(existing.capacity)
-        memcpy(self.symbols, existing.symbols, existing.capacity)
+    @inline(.nodebug)
+    def __init__(out self, *, copy: Self):
+        """Copy initializes a Collection from an existing one."""
+        self.capacity = copy.capacity
+        self.size = copy.size
+        self.data = alloc(Layout[Tensor[dtype]](count=copy.capacity))
+        self.symbols = alloc(Layout[UInt32](count=copy.capacity))
+        unsafe_memcpy(
+            dest=self.symbols.unsafe_ptr(),
+            src=copy.symbols.unsafe_ptr(),
+            count=copy.size,
+        )
 
-        for i in range(existing.size):
-            UnsafePointer.init_pointee_move((self.data + i), (existing.data + i)[])
+        var dst_ptr = self.data.unsafe_ptr()
+        var src_ptr = copy.data.unsafe_ptr()
+        for i in range(copy.size):
+            dst_ptr.unsafe_offset(i).unsafe_write(
+                src_ptr.unsafe_offset(i)[].copy()
+            )
 
-    @always_inline("nodebug")
-    fn __del__(owned self):
-        """
-        Destructor for the Collection.
-        """
+    @inline(.nodebug)
+    def __deinit__(deinit self):
+        """Destructor for the Collection."""
+        var ptr = self.data.unsafe_ptr()
         for i in range(self.size):
-            UnsafePointer.destroy_pointee((self.data + i))
-        if self.data:
-            self.data.free()
-        if self.symbols:
-            self.symbols.free()
+            _ = ptr.unsafe_offset(i).unsafe_take_pointee()
+        dealloc(self.data^)
+        dealloc(self.symbols^)
 
-    @always_inline("nodebug")
-    fn __len__(self) -> Int:
-        """
-        Returns the number of elements in the Collection.
-        """
+    @inline(.nodebug)
+    def __len__(self) -> Int:
+        """Returns the number of elements in the Collection."""
         return self.size
 
-    @always_inline("nodebug")
-    fn _realloc(inout self, new_capacity: Int):
-        """
-        Reallocates the Collection to the new capacity.
-        """
-        var new_data = UnsafePointer[Tensor[dtype]].alloc(new_capacity)
-        var new_symbols = UnsafePointer[Scalar[DType.uint32]].alloc(new_capacity)
+    @inline(.nodebug)
+    def _realloc(mut self, new_capacity: Int):
+        """Reallocates the Collection to the new capacity."""
+        var new_data = alloc(Layout[Tensor[dtype]](count=new_capacity))
+        var new_symbols = alloc(Layout[UInt32](count=new_capacity))
+
+        var old_ptr = self.data.unsafe_ptr()
+        var new_ptr = new_data.unsafe_ptr()
+        var old_sym = self.symbols.unsafe_ptr()
+        var new_sym = new_symbols.unsafe_ptr()
 
         for i in range(self.size):
-            UnsafePointer.init_pointee_move((new_data + i), (self.data + i)[])
-            new_symbols[i] = self.symbols[i]
+            new_ptr.unsafe_offset(i).unsafe_write(
+                old_ptr.unsafe_offset(i).unsafe_take_pointee()
+            )
+            new_sym[unsafe_offset=i] = old_sym[unsafe_offset=i]
 
-        self.data.free()
-        self.symbols.free()
+        dealloc(self.data^)
+        dealloc(self.symbols^)
 
-        self.data = new_data
-        self.symbols = new_symbols
+        self.data = new_data^
+        self.symbols = new_symbols^
         self.capacity = new_capacity
 
-    @always_inline("nodebug")
-    fn append(inout self, owned value: Tensor[dtype], symbol: Symbol):
-        """
-        Appends a tensor and its associated symbol to the Collection.
-        """
-        self.append(value ^, symbol.name)
+    @inline(.nodebug)
+    def append(mut self, var value: Tensor[dtype], symbol: Symbol):
+        """Appends a tensor and its associated symbol to the Collection."""
+        self.append(value^, symbol.name)
 
-    @always_inline("nodebug")
-    fn append(inout self, owned value: Tensor[dtype], symbol_name: UInt32):
-        """
-        Appends a tensor and its associated symbol name to the Collection.
-        """
+    @inline(.nodebug)
+    def append(mut self, var value: Tensor[dtype], symbol_name: UInt32):
+        """Appends a tensor and its associated symbol name to the Collection."""
         if self.size >= self.capacity:
             self._realloc(max(1, self.capacity * 2))
-        UnsafePointer.init_pointee_move((self.data + self.size), value ^)
-        self.symbols[self.size] = symbol_name
+        self.data.unsafe_ptr().unsafe_offset(self.size).unsafe_write(value^)
+        self.symbols.unsafe_ptr()[unsafe_offset=self.size] = symbol_name
         self.size += 1
 
-    @always_inline("nodebug")
-    fn get_index(self, symbol_name: UInt32) -> Int:
-        """
-        Returns the index of the tensor with the given symbol name.
-        """        
-        alias factor = 8
-        # 2 -> 5.32s MNIST
-        # 4 -> 4.95s MNIST
-        # 8 -> 4.85s MNIST
-        # 16 -> 5.19s MNIST
-        # NOTE: This ideally should just be a hashmap
+    @inline(.nodebug)
+    def get_index(self, symbol_name: UInt32) -> Int:
+        """Returns the index of the tensor with the given symbol name."""
+        comptime factor = 8
+        var sym_ptr = self.symbols.unsafe_ptr()
+        var vec_limit = (self.size // factor) * factor
 
-        for i in range(0, self.size, factor):
-            var elems = self.symbols.load[width=factor](i) == symbol_name
-
+        for i in range(0, vec_limit, factor):
+            var elems = sym_ptr.unsafe_load[width=factor](i).eq(symbol_name)
             for j in range(factor):
-                if elems[j]: 
+                if elems[j]:
                     return i + j
 
-        var split = divmod(self.size, factor)
-
-        for i in range(split[1]):
-            var index = split[0] + i
-            
-            if self.symbols[index] == symbol_name:
-                return index
+        for i in range(vec_limit, self.size):
+            if sym_ptr[unsafe_offset=i] == symbol_name:
+                return i
 
         return -1
 
-    fn __getitem__(
-        self,
-        symbol: Symbol,
-    ) -> ref[self.data[0]] Tensor[dtype]:
-        # TODO: This is a hack, we should instead use dict, because there can be cases where the object doesn't exist and also self.data[0] can be a value that doesn't exit because the list is empty (but we hack this by assigning an empty value)
-        """
-        Returns a reference to the tensor with the given symbol.
-        """
+    def __getitem__(ref self, symbol: Symbol) -> ref[self] Tensor[dtype]:
+        """Returns a reference to the tensor with the given symbol."""
         var index = self.get_index(symbol.name)
+        if index < 0:
+            abort(t"Symbol {symbol.name} not found in Collection")
+        return (
+            self.data.unsafe_ptr()
+            .unsafe_offset(index)
+            .unsafe_origin_cast[origin_of(self)]()[]
+        )
 
+    def mut_ptr(
+        mut self, symbol: Symbol
+    ) -> MutPointer[Tensor[dtype], MutUntrackedOrigin]:
+        """Returns a mutable pointer to a disjoint slot in the Collection."""
+        var index = self.get_index(symbol.name)
+        if index < 0:
+            abort(t"Symbol {symbol.name} not found in Collection")
+        # SAFETY: Callers pass distinct symbols so returned slots do not alias.
+        return (
+            self.data.unsafe_ptr()
+            .unsafe_offset(index)
+            .unsafe_origin_cast[MutUntrackedOrigin]()
+        )
 
-        return (self.data + index)[]
+    def imm_ptr(
+        self, symbol: Symbol
+    ) -> ImmPointer[Tensor[dtype], ImmUntrackedOrigin]:
+        """Returns an immutable pointer to a disjoint slot in the Collection."""
+        var index = self.get_index(symbol.name)
+        if index < 0:
+            abort(t"Symbol {symbol.name} not found in Collection")
+        # SAFETY: Callers pass distinct symbols so returned slots do not alias.
+        return (
+            self.data.unsafe_ptr()
+            .unsafe_offset(index)
+            .as_imm()
+            .unsafe_origin_cast[ImmUntrackedOrigin]()
+        )
 
-    @always_inline("nodebug")
-    fn clear(inout self):
-        """
-        Clears the Collection, removing all tensors and symbols.
-        """
+    @inline(.nodebug)
+    def clear(mut self):
+        """Clears the Collection, removing all tensors and symbols."""
+        var ptr = self.data.unsafe_ptr()
         for i in range(self.size):
-            UnsafePointer.destroy_pointee((self.data + i))
-        memset_zero(self.symbols, self.capacity)
+            _ = ptr.unsafe_offset(i).unsafe_take_pointee()
+        unsafe_memset_zero(self.symbols.unsafe_ptr(), self.capacity)
         self.size = 0
 
-    @always_inline("nodebug")
-    fn set_zero(self):
-        """
-        Zeroes out all the tensors in the collection.
-        """
+    @inline(.nodebug)
+    def set_zero(mut self):
+        """Zeroes out all the tensors in the collection."""
+        var ptr = self.data.unsafe_ptr()
         for i in range(self.size):
-            self.data[i].zero()
+            ptr.unsafe_offset(i)[].zero()

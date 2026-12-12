@@ -1,9 +1,10 @@
-from .autograd import Graph, Symbol, OP
+from std.sys.info import simd_width_of
+
+from .autograd import OP, Graph, Symbol
 from .nn import Tensor, TensorShape
-from sys.info import simdwidthof
 from magma.utils.collection import Collection
 
-alias dtype = DType.float32
-alias nelts = 2 * simdwidthof[dtype]()
-alias seed = 42
-alias epsilon = 1e-12
+comptime dtype = DType.float32
+comptime nelts = 2 * simd_width_of[dtype]()
+comptime seed = 42
+comptime epsilon = 1e-12

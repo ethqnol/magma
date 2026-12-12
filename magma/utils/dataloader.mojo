@@ -1,113 +1,123 @@
-from testing import assert_equal
-from math import min
-from memory import memcpy
+from std.memory import unsafe_memcpy
 
-from magma import dtype, nelts
-from magma import Tensor, TensorShape
+from magma import Tensor, TensorShape, dtype
 
 
-@value
-struct Batch[dtype: DType](CollectionElement):
-    var data: Tensor[dtype]
-    var labels: Tensor[dtype]
+struct Batch[dtype: DType](Copyable, Movable):
+    var data: Tensor[Self.dtype]
+    var labels: Tensor[Self.dtype]
 
-    fn __init__(inout self, batch_data: Tensor[dtype], batch_labels: Tensor[dtype]):
-        self.data = batch_data
-        self.labels = batch_labels
+    def __init__(
+        out self,
+        var batch_data: Tensor[Self.dtype],
+        var batch_labels: Tensor[Self.dtype],
+    ):
+        self.data = batch_data^
+        self.labels = batch_labels^
 
-    fn __init__(
-        inout self,
-        df_data: Tensor[dtype],
-        df_labels: Tensor[dtype],
+    def __init__(
+        out self,
+        df_data: Tensor[Self.dtype],
+        df_labels: Tensor[Self.dtype],
         start: Int,
         batch_data_shape: TensorShape,
         batch_labels_shape: TensorShape,
     ):
-        # TODO: find a better way to do this
-        # Links to the copies of the input tensors in model.forward()
-        self.data = Tensor[dtype](batch_data_shape)
-        self.labels = Tensor[dtype](batch_labels_shape)
-        memcpy(
-            self.data.data(),
-            df_data.data().offset(start * batch_data_shape.strides()[0]),
-            batch_data_shape.num_elements(),
+        self.data = Tensor[Self.dtype](batch_data_shape)
+        self.labels = Tensor[Self.dtype](batch_labels_shape)
+        unsafe_memcpy(
+            dest=self.data.data(),
+            src=df_data.data().unsafe_offset(
+                start * batch_data_shape.strides()[0]
+            ),
+            count=batch_data_shape.num_elements(),
         )
-        memcpy(
-            self.labels.data(),
-            df_labels.data().offset(start * batch_labels_shape.strides()[0]),
-            batch_labels_shape.num_elements(),
+        unsafe_memcpy(
+            dest=self.labels.data(),
+            src=df_labels.data().unsafe_offset(
+                start * batch_labels_shape.strides()[0]
+            ),
+            count=batch_labels_shape.num_elements(),
         )
 
-    fn __getitem__(self, index: Int) -> Tensor[dtype]:
+    def __getitem__(self, index: Int) -> Tensor[Self.dtype]:
         if index == 0:
-            return self.data
+            return self.data.copy()
         elif index == 1:
-            return self.labels
+            return self.labels.copy()
         else:
             print("[ERROR] Batch.__getitem__(): Index out of bounds")
-            return Tensor[dtype]()
+            return Tensor[Self.dtype]()
 
 
-@value
-struct DataLoader:
+struct _DataLoaderIter[origin: ImmOrigin](Iterator):
+    comptime Element = Batch[dtype]
+
+    var loader: ImmPointer[DataLoader, Self.origin]
+    var current_index: Int
+    var remaining_batches: Int
+
+    def __init__(
+        out self,
+        loader: ImmPointer[DataLoader, Self.origin],
+        num_batches: Int,
+    ):
+        self.loader = loader
+        self.current_index = 0
+        self.remaining_batches = num_batches
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if self.remaining_batches <= 0:
+            raise StopIteration()
+
+        var batch_start = self.current_index
+        self.current_index += self.loader[].batch_size
+        self.remaining_batches -= 1
+
+        return Batch[dtype](
+            self.loader[].data,
+            self.loader[].labels,
+            batch_start,
+            self.loader[]._data_batch_shape,
+            self.loader[]._label_batch_shape,
+        )
+
+
+struct DataLoader(Copyable, Iterable, Movable, Sized):
+    comptime IteratorType[
+        iterable_mut: Bool, //, iterable_origin: Origin[mut=iterable_mut]
+    ]: Iterator = _DataLoaderIter[iterable_origin]
+
     var data: Tensor[dtype]
     var labels: Tensor[dtype]
     var batch_size: Int
-    var _current_index: Int
     var _num_batches: Int
     var _data_batch_shape: TensorShape
     var _label_batch_shape: TensorShape
 
-    fn __init__(
-        inout self,
+    def __init__(
+        out self,
         data: Tensor[dtype],
         labels: Tensor[dtype],
         batch_size: Int,
     ):
-        self.data = data
-        self.labels = labels
+        self.data = data.copy()
+        self.labels = labels.copy()
         self.batch_size = batch_size
 
-        # Number of batches to iter, NOTE: ignore the remainder for now
-        # var remainder = 1 if self.data.dim(0) % self.batch_size != 0 else 0
-        self._current_index = 0
-        self._num_batches = self.data.dim(0) // self.batch_size  # + remainder
+        self._num_batches = self.data.dim(0) // self.batch_size
 
-        # Batch shapes
         self._data_batch_shape = self.data.shape()
         self._label_batch_shape = self.labels.shape()
         self._data_batch_shape[0] = self.batch_size
         self._label_batch_shape[0] = self.batch_size
 
     @always_inline
-    fn __len__(self) -> Int:
-        """
-        Returns the number of the batches left in the dataset.
-        """
+    def __len__(self) -> Int:
+        """Returns the number of batches in the dataset."""
         return self._num_batches
 
-    fn __iter__(self) -> Self:
-        # TODO: Starting the iterator requires to return (COPY!) the whole dataloader which containts the whole dataset
-        # Does this mean that the whole dataset is copied every epoch ?!
-        return self
-
-    fn __has_next__(self) -> Bool:
-        return self._num_batches > 0
-
-    fn __next__(inout self) -> Batch[dtype]:
-        # NOTE: ignore the remainder for now
-        # var end = min(self._current_index + self.batch_size, self.data.dim(0))
-        # self._data_shape[0] = end - self._current_index
-        # self._label_shape[0] = end - self._current_index
-
-        var temp_current_index = self._current_index
-        self._current_index += self.batch_size
-        self._num_batches -= 1
-
-        return Batch[dtype](
-            self.data,
-            self.labels,
-            temp_current_index,
-            self._data_batch_shape,
-            self._label_batch_shape,
-        )
+    def __iter__(
+        ref self,
+    ) -> Self.IteratorType[origin_of(self)]:
+        return _DataLoaderIter(Pointer(to=self), self._num_batches)
