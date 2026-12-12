@@ -9,7 +9,13 @@ from magma.utils.tensorutils import transpose_2D
 
 @always_inline
 def calculate_block[
-    M: Int, N: Int, K: Int, BLOCK_M: Int, BLOCK_N: Int, nelts: Int
+    M: Int,
+    N: Int,
+    K: Int,
+    BLOCK_M: Int,
+    BLOCK_N: Int,
+    nelts: Int,
+    accumulate: Bool = False,
 ](
     res: MutPointer[Scalar[dtype], _],
     t1: ImmPointer[Scalar[dtype], _],
@@ -39,24 +45,31 @@ def calculate_block[
     for m in range(BLOCK_M):
 
         def vec_store[w: Int](n: Int) {imm res, imm acc, imm bm, imm bn, imm m}:
-            res.unsafe_store(
-                (bm + m) * N + (bn + n),
-                acc.unsafe_load[width=w](m * BLOCK_N + n),
-            )
+            comptime if accumulate:
+                res.unsafe_store(
+                    (bm + m) * N + (bn + n),
+                    res.unsafe_load[width=w]((bm + m) * N + (bn + n))
+                    + acc.unsafe_load[width=w](m * BLOCK_N + n),
+                )
+            else:
+                res.unsafe_store(
+                    (bm + m) * N + (bn + n),
+                    acc.unsafe_load[width=w](m * BLOCK_N + n),
+                )
 
         vectorize[nelts](BLOCK_N, vec_store)
 
 
 @always_inline
 def dot[
-    t1_shape: TensorShape, t2_shape: TensorShape
+    t1_shape: TensorShape, t2_shape: TensorShape, accumulate: Bool = False
 ](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
-    dot[t1_shape, t2_shape](res.data(), t1.data(), t2.data())
+    dot[t1_shape, t2_shape, accumulate](res.data(), t1.data(), t2.data())
 
 
 @always_inline
 def dot[
-    t1_shape: TensorShape, t2_shape: TensorShape
+    t1_shape: TensorShape, t2_shape: TensorShape, accumulate: Bool = False
 ](
     res: MutPointer[Scalar[dtype], _],
     t1: ImmPointer[Scalar[dtype], _],
@@ -80,15 +93,15 @@ def dot[
 
             for n_outer in range(0, N // BLOCK_N):
                 var bn = n_outer * BLOCK_N
-                calculate_block[M, N, K, BLOCK_M, BLOCK_N, nelts](
+                calculate_block[M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate](
                     res, t1, t2, bm, bn
                 )
 
             comptime if BLOCK_N_REMAINDER > 0:
                 var bn = N - BLOCK_N_REMAINDER
-                calculate_block[M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts](
-                    res, t1, t2, bm, bn
-                )
+                calculate_block[
+                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate
+                ](res, t1, t2, bm, bn)
 
         parallelize(bm_par, M // BLOCK_M, M // BLOCK_M)
 
@@ -97,41 +110,39 @@ def dot[
 
         for n_outer in range(0, N // BLOCK_N):
             var bn = n_outer * BLOCK_N
-            calculate_block[M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts](
-                res, t1, t2, bm, bn
-            )
+            calculate_block[
+                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate
+            ](res, t1, t2, bm, bn)
 
         comptime if BLOCK_N_REMAINDER > 0:
             var bn = N - BLOCK_N_REMAINDER
             calculate_block[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N_REMAINDER, nelts
+                M, N, K, BLOCK_M_REMAINDER, BLOCK_N_REMAINDER, nelts, accumulate
             ](res, t1, t2, bm, bn)
 
 
 def dot_transpose_t2[
-    A_shape: TensorShape, B_shape: TensorShape
+    A_shape: TensorShape, B_shape: TensorShape, accumulate: Bool = False
 ](
     C: MutPointer[Scalar[dtype], _],
     A: ImmPointer[Scalar[dtype], _],
     B: ImmPointer[Scalar[dtype], _],
 ):
     var b_t = transpose_2D[B_shape](B)
-    dot[A_shape, TensorShape(B_shape[1], B_shape[0])](C, A, b_t.unsafe_ptr())
+    dot[A_shape, TensorShape(B_shape[1], B_shape[0]), accumulate](
+        C, A, b_t.unsafe_ptr()
+    )
 
 
 def dot_transpose_t2[
-    A_shape: TensorShape, B_shape: TensorShape
+    A_shape: TensorShape, B_shape: TensorShape, accumulate: Bool = False
 ](mut C: Tensor[dtype], A: Tensor[dtype], B: Tensor[dtype]):
-    unsafe_memset_zero(C.data(), C.num_elements())
-
     var b_t = transpose_2D[B_shape](B)
-    dot[A_shape, TensorShape(B_shape[1], B_shape[0])](C, A, b_t)
+    dot[A_shape, TensorShape(B_shape[1], B_shape[0]), accumulate](C, A, b_t)
 
 
 def dot_transpose_t1[
-    A_shape: TensorShape, B_shape: TensorShape
+    A_shape: TensorShape, B_shape: TensorShape, accumulate: Bool = False
 ](mut C: Tensor[dtype], A: Tensor[dtype], B: Tensor[dtype]):
-    unsafe_memset_zero(C.data(), C.num_elements())
-
     var a_t = transpose_2D[A_shape](A)
-    dot[TensorShape(A_shape[1], A_shape[0]), B_shape](C, a_t, B)
+    dot[TensorShape(A_shape[1], A_shape[0]), B_shape, accumulate](C, a_t, B)

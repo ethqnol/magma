@@ -1,3 +1,4 @@
+from std.memory import unsafe_memcpy
 from std.os import abort
 from std.pathlib import Path
 from std.sys.defines import get_defined_int
@@ -94,7 +95,11 @@ struct Model[
     ](mut self, t_input: VariadicList[Tensor[dtype], ...]):
         comptime for i in range(len(Self.g.inputs)):
             comptime in_sym = Self.g.inputs[i]
-            self.parameters.tensors[in_sym] = t_input[i].copy()
+            unsafe_memcpy(
+                dest=self.parameters.tensors[in_sym].data(),
+                src=t_input[i].data(),
+                count=comptime (in_sym.shape.num_elements()),
+            )
 
         comptime for i in range(num_nodes):
             comptime op = Self.g.nodes[i].operator
@@ -154,7 +159,11 @@ struct Model[
                 )
             comptime for i in range(n_node_outputs):
                 comptime out_sym = node_outputs[i]
-                self.parameters.grads[out_sym] = upper_grads[i].copy()
+                unsafe_memcpy(
+                    dest=self.parameters.grads[out_sym].data(),
+                    src=upper_grads[i].data(),
+                    count=comptime (out_sym.shape.num_elements()),
+                )
 
         comptime for i in range(len(Self.g.nodes)):
             comptime reverse_i = len(Self.g.nodes) - i - 1
@@ -169,14 +178,12 @@ struct Model[
                 comptime for j in range(num_operands):
                     comptime if Self.g.nodes[reverse_i].inputs[j].trainable:
                         comptime in_sym = Self.g.nodes[reverse_i].inputs[j]
-                        var grad_copy = self.parameters.grads[in_sym].copy()
                         backward_op[j, op, attrs](
                             materialize[Self.g.nodes[reverse_i].inputs](),
                             materialize[Self.g.nodes[reverse_i].outputs](),
-                            grad_copy,
+                            self.parameters.grads.mut_ptr(in_sym)[],
                             self.parameters,
                         )
-                        self.parameters.grads[in_sym] = grad_copy^
             else:
                 comptime out = Self.g.nodes[reverse_i].outputs[0]
                 comptime t1 = Self.g.nodes[reverse_i].inputs[0]

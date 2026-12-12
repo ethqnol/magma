@@ -157,7 +157,8 @@ def check_pool_backward[
         Attribute("dilation", dilation),
     )
 
-    var grad = MAXPOOL2D.backward[ug_shape, input_shape, attributes](ug, inputs)
+    var grad = Tensor[dtype](input_shape)
+    MAXPOOL2D.backward[ug_shape, input_shape, attributes](ug, inputs, grad)
 
     var torch_out = torch_maxpool2d(
         inputs,

@@ -237,7 +237,8 @@ struct CONV2D:
         inputs: Tensor[dtype],
         kernel: Tensor[dtype],
         bias: Tensor[dtype],
-    ) -> Tensor[dtype]:
+        mut grad: Tensor[dtype],
+    ):
         """Backward operation of 2D convolution."""
         comptime padding = attributes["padding"].or_else(
             Attribute("padding", IndexList[2](0, 0))
@@ -279,12 +280,10 @@ struct CONV2D:
         comptime ug_shape_2 = ug_shape[2]
         comptime ug_shape_3 = ug_shape[3]
 
-        var res: Tensor[dtype]
+        var res_ptr = grad.data()
         var ug_ptr = ug.data()
 
         comptime if tensor_id == 0:
-            res = Tensor[dtype](input_shape)
-            var res_ptr = res.data()
             var kernel_ptr = kernel.data()
 
             def input_grad(
@@ -340,8 +339,6 @@ struct CONV2D:
             parallelize(input_grad, input_shape_0)
 
         elif tensor_id == 1:
-            res = Tensor[dtype](kernel_shape)
-            var res_ptr = res.data()
             var inputs_ptr = inputs.data()
 
             def kernel_grad(
@@ -391,13 +388,11 @@ struct CONV2D:
                                 )
 
                     var kernel_index = channel_offset + k
-                    res_ptr[unsafe_offset=kernel_index] = result
+                    res_ptr[unsafe_offset=kernel_index] += result
 
             parallelize(kernel_grad, ug_shape_1)
 
         else:
-            res = Tensor[dtype](bias_shape)
-            var res_ptr = res.data()
 
             def bias_grad(out_ch: Int) {imm res_ptr, imm ug_ptr}:
                 var channel_offset = out_ch * ug_strides_1
@@ -414,8 +409,6 @@ struct CONV2D:
 
                     vectorize[nelts](ug_shape_2 * ug_shape_3, vec_sum)
 
-                res_ptr[unsafe_offset=out_ch] = sum
+                res_ptr[unsafe_offset=out_ch] += sum
 
             parallelize(bias_grad, ug_shape_1)
-
-        return res^

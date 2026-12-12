@@ -109,7 +109,7 @@ struct MAXPOOL2D:
         ug_shape: TensorShape,
         input_shape: TensorShape,
         attributes: AttributeVector,
-    ](ug: Tensor[dtype], inputs: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], inputs: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of MAXPOOL2D."""
         comptime kernel_size = attributes["kernel_size"].or_else(
             Attribute("kernel_size", IndexList[2](2, 2))
@@ -126,8 +126,6 @@ struct MAXPOOL2D:
 
         comptime ug_strides = ug_shape.strides()
         comptime inputs_strides = input_shape.strides()
-
-        var res = Tensor[dtype](input_shape)
 
         for batch in range(input_shape[0]):
             for in_ch in range(input_shape[1]):
@@ -169,6 +167,5 @@ struct MAXPOOL2D:
                             + y
                         )
 
-                        res[max_idx] += ug[ug_idx]
-
-        return res^
+                        if max_idx >= 0:
+                            grad[max_idx] += ug[ug_idx]
