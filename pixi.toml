@@ -30,3 +30,8 @@ torch = ">=2.5.1,<3"
 torchvision = ">=0.20.1,<0.25"
 onnx = ">=1.17.0,<2"
 netron = ">=7.0"
+
+# PyPI torch wheels on macOS bundle a separate libomp.dylib alongside
+# conda-forge/MAX's libomp.dylib; allow coexistence for Python parity tests.
+[target.osx-arm64.activation.env]
+KMP_DUPLICATE_LIB_OK = "TRUE"
