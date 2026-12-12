@@ -1,10 +1,11 @@
 from std.math import exp, log
-from std.testing import TestSuite, assert_equal
+from std.testing import TestSuite, assert_almost_equal, assert_equal
 
 from magma import dtype, nelts
+from magma.autograd import Graph, OP
 from magma.autograd.attributes import AttributeVector, Attribute
-from magma.autograd import OP
-from magma.nn import Tensor, TensorShape
+from magma.autograd.params import Param
+from magma.nn import Model, Tensor, TensorShape
 from magma.utils.tensorutils import fill, tsum
 
 
@@ -441,6 +442,78 @@ def test_RESHAPE() raises:
     test_unary_op_backward[OP.RESHAPE, t1_shape, ug_shape](
         t1, ug, expected_grad
     )
+
+
+def create_fanout_graph() -> Graph:
+    var g = Graph()
+    var z = g.input(TensorShape(2, 3))
+    var x = g.param(
+        TensorShape(2, 3),
+        init=Param(
+            [
+                Scalar[dtype](1.0),
+                Scalar[dtype](2.0),
+                Scalar[dtype](3.0),
+                Scalar[dtype](-1.0),
+                Scalar[dtype](0.0),
+                Scalar[dtype](4.0),
+            ]
+        ),
+    )
+    var x2 = g.op(OP.MUL, x, x)
+    var y = g.op(OP.ADD, x2, x)
+    var out = g.op(OP.ADD, y, z)
+    g.out(out)
+    g.loss(out)
+    return g^
+
+
+def test_fanout_gradient_accumulation() raises:
+    comptime g = create_fanout_graph()
+    comptime x_sym = g.params.symbols[0]
+
+    var model = Model[g]()
+    var z_in = Tensor[dtype](2, 3)
+    fill(z_in, 0.0)
+
+    # First forward + backward: d/dx (x * x + x) = 2 * x + 1
+    _ = model.forward(z_in)
+    model.backward()
+    var expected: List[Scalar[dtype]] = [
+        Scalar[dtype](3.0),
+        Scalar[dtype](5.0),
+        Scalar[dtype](7.0),
+        Scalar[dtype](-1.0),
+        Scalar[dtype](1.0),
+        Scalar[dtype](9.0),
+    ]
+    for i in range(6):
+        assert_almost_equal(
+            model.parameters.grads[x_sym][i], expected[i], atol=1e-5, rtol=1e-5
+        )
+
+    # Second backward after resetting grads with upper_grad = 2.0 must yield 2 * (2 * x + 1).
+    model.parameters.grads.set_zero()
+    var ug2 = Tensor[dtype](2, 3)
+    fill(ug2, 2.0)
+    _ = model.forward(z_in)
+    model.backward(ug2)
+    for i in range(6):
+        assert_almost_equal(
+            model.parameters.grads[x_sym][i],
+            Scalar[dtype](2.0) * expected[i],
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+    # Resetting grads and running standard backward restores 2 * x + 1.
+    model.parameters.grads.set_zero()
+    _ = model.forward(z_in)
+    model.backward()
+    for i in range(6):
+        assert_almost_equal(
+            model.parameters.grads[x_sym][i], expected[i], atol=1e-5, rtol=1e-5
+        )
 
 
 def main() raises:

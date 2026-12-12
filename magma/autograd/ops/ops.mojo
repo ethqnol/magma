@@ -1,7 +1,7 @@
 from magma import Tensor, TensorShape, dtype
 from magma.nn.model import Parameters
 from magma.utils.bytes import Bytes
-from magma.utils.tensorutils import accumulate_grad, broadcast_shapes
+from magma.utils.tensorutils import broadcast_shapes
 
 from ..attributes import AttributeVector
 from ..symbol import Symbol
@@ -390,46 +390,20 @@ def backward_op[
     mut grad: Tensor[dtype],
 ):
     """Backward pass for binary operators."""
-    var res_grad: Tensor[dtype]
-
     comptime if op == OP.ADD:
-        res_grad = ADD.backward[tensor_id, ug_shape, t1_shape, t2_shape](
-            ug, t1, t2
-        )
+        ADD.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     elif op == OP.SUB:
-        res_grad = SUB.backward[tensor_id, ug_shape, t1_shape, t2_shape](
-            ug, t1, t2
-        )
+        SUB.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     elif op == OP.MUL:
-        res_grad = MUL.backward[tensor_id, ug_shape, t1_shape, t2_shape](
-            ug, t1, t2
-        )
+        MUL.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     elif op == OP.DIV:
-        res_grad = DIV.backward[tensor_id, ug_shape, t1_shape, t2_shape](
-            ug, t1, t2
-        )
+        DIV.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     elif op == OP.POW:
-        res_grad = POW.backward[tensor_id, ug_shape, t1_shape, t2_shape](
-            ug, t1, t2
-        )
+        POW.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     elif op == OP.DOT:
-        res_grad = DOT.backward[tensor_id, ug_shape, t1_shape, t2_shape](
-            ug, t1, t2
-        )
+        DOT.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     else:
         print("[ERROR] Operator not found.")
-        res_grad = Tensor[dtype](-1, -1)
-
-    def broadcastable(op: OP) -> Bool:
-        return op == OP.ADD or op == OP.SUB or op == OP.MUL or op == OP.DIV
-
-    comptime if broadcastable(op):
-        accumulate_grad[
-            grad_shape=t1_shape if tensor_id == 0 else t2_shape,
-            res_grad_shape=broadcast_shapes(t1_shape, t2_shape),
-        ](grad, res_grad)
-    else:
-        accumulate_grad(grad, res_grad)
 
 
 def backward_op[
