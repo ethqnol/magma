@@ -348,6 +348,78 @@ def test_DOT() raises:
         t1, t2, ug, expected_and_grad.grad_1, expected_and_grad.grad_2
     )
 
+    # Test 3D batched matmul
+    comptime t1_shape_5 = TensorShape(5, 17, 23)
+    comptime t2_shape_5 = TensorShape(5, 23, 13)
+    comptime ug_shape_5 = TensorShape(5, 17, 13)
+    t1 = Tensor[dtype](t1_shape_5)
+    t2 = Tensor[dtype](t2_shape_5)
+    rand(t1.data(), t1.num_elements())
+    rand(t2.data(), t2.num_elements())
+    ug = Tensor[dtype](ug_shape_5)
+    rand(ug.data(), ug.num_elements())
+    expected_and_grad = torch_binary_op(OP.DOT, t1, t2, ug)
+    test_binary_op[OP.DOT, t1_shape_5, t2_shape_5](
+        t1, t2, expected_and_grad.expected
+    )
+    test_binary_op_backward[OP.DOT, t1_shape_5, t2_shape_5, ug_shape_5](
+        t1, t2, ug, expected_and_grad.grad_1, expected_and_grad.grad_2
+    )
+
+    # Test 4D multi-head attention shape
+    comptime t1_shape_6 = TensorShape(2, 4, 19, 13)
+    comptime t2_shape_6 = TensorShape(2, 4, 13, 17)
+    comptime ug_shape_6 = TensorShape(2, 4, 19, 17)
+    t1 = Tensor[dtype](t1_shape_6)
+    t2 = Tensor[dtype](t2_shape_6)
+    rand(t1.data(), t1.num_elements())
+    rand(t2.data(), t2.num_elements())
+    ug = Tensor[dtype](ug_shape_6)
+    rand(ug.data(), ug.num_elements())
+    expected_and_grad = torch_binary_op(OP.DOT, t1, t2, ug)
+    test_binary_op[OP.DOT, t1_shape_6, t2_shape_6](
+        t1, t2, expected_and_grad.expected
+    )
+    test_binary_op_backward[OP.DOT, t1_shape_6, t2_shape_6, ug_shape_6](
+        t1, t2, ug, expected_and_grad.grad_1, expected_and_grad.grad_2
+    )
+
+    # Test 3D x 2D broadcast matmul
+    comptime t1_shape_7 = TensorShape(4, 15, 23)
+    comptime t2_shape_7 = TensorShape(23, 11)
+    comptime ug_shape_7 = TensorShape(4, 15, 11)
+    t1 = Tensor[dtype](t1_shape_7)
+    t2 = Tensor[dtype](t2_shape_7)
+    rand(t1.data(), t1.num_elements())
+    rand(t2.data(), t2.num_elements())
+    ug = Tensor[dtype](ug_shape_7)
+    rand(ug.data(), ug.num_elements())
+    expected_and_grad = torch_binary_op(OP.DOT, t1, t2, ug)
+    test_binary_op[OP.DOT, t1_shape_7, t2_shape_7](
+        t1, t2, expected_and_grad.expected
+    )
+    test_binary_op_backward[OP.DOT, t1_shape_7, t2_shape_7, ug_shape_7](
+        t1, t2, ug, expected_and_grad.grad_1, expected_and_grad.grad_2
+    )
+
+    # Test 2D x 3D broadcast matmul
+    comptime t1_shape_8 = TensorShape(15, 23)
+    comptime t2_shape_8 = TensorShape(4, 23, 11)
+    comptime ug_shape_8 = TensorShape(4, 15, 11)
+    t1 = Tensor[dtype](t1_shape_8)
+    t2 = Tensor[dtype](t2_shape_8)
+    rand(t1.data(), t1.num_elements())
+    rand(t2.data(), t2.num_elements())
+    ug = Tensor[dtype](ug_shape_8)
+    rand(ug.data(), ug.num_elements())
+    expected_and_grad = torch_binary_op(OP.DOT, t1, t2, ug)
+    test_binary_op[OP.DOT, t1_shape_8, t2_shape_8](
+        t1, t2, expected_and_grad.expected
+    )
+    test_binary_op_backward[OP.DOT, t1_shape_8, t2_shape_8, ug_shape_8](
+        t1, t2, ug, expected_and_grad.grad_1, expected_and_grad.grad_2
+    )
+
 
 # ------ Test Unary Ops ------
 @fieldwise_init
