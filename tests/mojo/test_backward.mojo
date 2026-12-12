@@ -1,5 +1,5 @@
-from math import log, exp
-from testing import assert_equal
+from std.math import exp, log
+from std.testing import TestSuite, assert_equal
 
 from magma import dtype, nelts
 from magma.autograd.attributes import AttributeVector, Attribute
@@ -15,10 +15,10 @@ from tests import (
 )
 
 
-fn test_ADD() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias t2_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 3)
+def test_ADD() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime t2_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 3)
     var t1 = Tensor[dtype](t1_shape)
     var t2 = Tensor[dtype](t2_shape)
     var ug = Tensor[dtype](ug_shape)
@@ -33,10 +33,10 @@ fn test_ADD() raises:
     )
 
 
-fn test_SUB() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias t2_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 3)
+def test_SUB() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime t2_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 3)
     var t1 = Tensor[dtype](t1_shape)
     var t2 = Tensor[dtype](t2_shape)
     var ug = Tensor[dtype](ug_shape)
@@ -53,10 +53,10 @@ fn test_SUB() raises:
     )
 
 
-fn test_MUL() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias t2_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 3)
+def test_MUL() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime t2_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 3)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var t2: Tensor[dtype] = Tensor[dtype](t2_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
@@ -73,10 +73,10 @@ fn test_MUL() raises:
     )
 
 
-fn test_DIV() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias t2_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 3)
+def test_DIV() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime t2_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 3)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var t2: Tensor[dtype] = Tensor[dtype](t2_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
@@ -87,16 +87,16 @@ fn test_DIV() raises:
     var expected_grad1 = Tensor[dtype](t1_shape)
     var expected_grad2 = Tensor[dtype](t2_shape)
     fill(expected_grad1, 1.0 / 2.0)
-    fill[dtype](expected_grad2, SIMD.cast[dtype](-1.0 / (2.0**2)))
+    fill(expected_grad2, Scalar[dtype](-1.0 / (2.0**2)))
     test_binary_op_backward[OP.DIV, t1_shape, t2_shape, ug_shape](
         t1, t2, ug, expected_grad1, expected_grad2
     )
 
 
-fn test_DOT() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias t2_shape = TensorShape(3, 2)
-    alias ug_shape = TensorShape(2, 2)
+def test_DOT() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime t2_shape = TensorShape(3, 2)
+    comptime ug_shape = TensorShape(2, 2)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var t2: Tensor[dtype] = Tensor[dtype](t2_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
@@ -113,22 +113,22 @@ fn test_DOT() raises:
     )
 
 
-fn test_EXP() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 3)
+def test_EXP() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 3)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 2.0)
     fill(ug, 5.0)
 
     var expected_grad1 = Tensor[dtype](t1_shape)
-    fill(expected_grad1, 5.0 * exp(SIMD[dtype, 1](2.0)))
+    fill(expected_grad1, 5.0 * exp(Scalar[dtype](2.0)))
     test_unary_op_backward[OP.EXP, t1_shape, ug_shape](t1, ug, expected_grad1)
 
 
-fn test_LOG() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 3)
+def test_LOG() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 3)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 2.0)
@@ -139,10 +139,10 @@ fn test_LOG() raises:
     test_unary_op_backward[OP.LOG, t1_shape, ug_shape](t1, ug, expected_grad1)
 
 
-fn test_POW() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias t2_shape = TensorShape(1)
-    alias ug_shape = TensorShape(2, 3)
+def test_POW() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime t2_shape = TensorShape(1)
+    comptime ug_shape = TensorShape(2, 3)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var t2: Tensor[dtype] = Tensor[dtype](t2_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
@@ -154,10 +154,12 @@ fn test_POW() raises:
     var expected_grad2 = Tensor[dtype](t2_shape)
     fill(expected_grad1, 4.0)
     var temp = Tensor[dtype](2, 3)
-    fill(temp, (2**2) * log(SIMD[dtype, 1](2.0)))
+    fill(temp, (2**2) * log(Scalar[dtype](2.0)))
     expected_grad2[0] = tsum(temp)
 
-    test_binary_op_backward[OP.POW, t1_shape, t2_shape, ug_shape](t1, t2, ug, expected_grad1, expected_grad2)
+    test_binary_op_backward[OP.POW, t1_shape, t2_shape, ug_shape](
+        t1, t2, ug, expected_grad1, expected_grad2
+    )
 
     fill(t1, 0.0)
     fill(t2, 0)
@@ -165,11 +167,14 @@ fn test_POW() raises:
     fill(expected_grad1, 0.0)
     fill(expected_grad2, 0.0)
 
-    test_binary_op_backward[OP.POW, t1_shape, t2_shape, ug_shape](t1, t2, ug, expected_grad1, expected_grad2)
+    test_binary_op_backward[OP.POW, t1_shape, t2_shape, ug_shape](
+        t1, t2, ug, expected_grad1, expected_grad2
+    )
 
-fn test_SUM() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(1)
+
+def test_SUM() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(1)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 1.0)
@@ -180,9 +185,9 @@ fn test_SUM() raises:
     test_unary_op_backward[OP.SUM, t1_shape, ug_shape](t1, ug, expected_grad1)
 
 
-fn test_SUM_0() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(1, 3)
+def test_SUM_0() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(1, 3)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 1.0)
@@ -190,38 +195,38 @@ fn test_SUM_0() raises:
     ug[1] = 1.0
     ug[2] = 2.0
 
-    alias attributes = AttributeVector(Attribute("axis", 0))
+    comptime attributes = AttributeVector(Attribute("axis", 0))
     var expected_grad1 = Tensor[dtype](t1_shape)
     for i in range(expected_grad1.num_elements()):
-        expected_grad1[i] = i % 3
+        expected_grad1[i] = Scalar[dtype](i % 3)
 
     test_unary_op_backward[OP.SUM, t1_shape, ug_shape, attributes](
         t1, ug, expected_grad1
     )
 
 
-fn test_SUM_1() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 1)
+def test_SUM_1() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 1)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 1.0)
     ug[0] = 0.0
     ug[1] = 1.0
 
-    alias attributes = AttributeVector(Attribute("axis", 1))
+    comptime attributes = AttributeVector(Attribute("axis", 1))
     var expected_grad1 = Tensor[dtype](t1_shape)
     for i in range(expected_grad1.num_elements()):
-        expected_grad1[i] = 0 if i < 3 else 1
+        expected_grad1[i] = Scalar[dtype](0 if i < 3 else 1)
 
     test_unary_op_backward[OP.SUM, t1_shape, ug_shape, attributes](
         t1, ug, expected_grad1
     )
 
 
-fn test_MAX() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(1)
+def test_MAX() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(1)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 1.0)
@@ -235,18 +240,18 @@ fn test_MAX() raises:
     test_unary_op_backward[OP.MAX, t1_shape, ug_shape](t1, ug, expected_grad)
 
 
-fn test_MAX_0() raises:
-    alias t1_shape = TensorShape(2, 3, 2)
-    alias ug_shape = TensorShape(1, 3, 2)
+def test_MAX_0() raises:
+    comptime t1_shape = TensorShape(2, 3, 2)
+    comptime ug_shape = TensorShape(1, 3, 2)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     for i in range(t1.num_elements()):
-        t1[i] = i + 1
+        t1[i] = Scalar[dtype](i + 1)
     t1[0] = 7.0
 
     fill(ug, 2.0)
 
-    alias attributes = AttributeVector(Attribute("axis", 0))
+    comptime attributes = AttributeVector(Attribute("axis", 0))
     var expected_grad = Tensor[dtype](t1_shape)
     expected_grad[0] = 1.0
     expected_grad[6] = 1.0
@@ -261,17 +266,17 @@ fn test_MAX_0() raises:
     )
 
 
-fn test_MAX_1() raises:
-    alias t1_shape = TensorShape(2, 3, 2)
-    alias ug_shape = TensorShape(2, 1, 2)
+def test_MAX_1() raises:
+    comptime t1_shape = TensorShape(2, 3, 2)
+    comptime ug_shape = TensorShape(2, 1, 2)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     for i in range(t1.num_elements()):
-        t1[i] = i + 1
+        t1[i] = Scalar[dtype](i + 1)
     t1[0] = 5.0
     fill(ug, 2.0)
 
-    alias attributes = AttributeVector(Attribute("axis", 1))
+    comptime attributes = AttributeVector(Attribute("axis", 1))
     var expected_grad = Tensor[dtype](t1_shape)
     expected_grad[0] = 1.0
     expected_grad[4] = 1.0
@@ -284,17 +289,17 @@ fn test_MAX_1() raises:
     )
 
 
-fn test_MAX_2() raises:
-    alias t1_shape = TensorShape(2, 3, 2)
-    alias ug_shape = TensorShape(2, 3, 1)
+def test_MAX_2() raises:
+    comptime t1_shape = TensorShape(2, 3, 2)
+    comptime ug_shape = TensorShape(2, 3, 1)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     for i in range(t1.num_elements()):
-        t1[i] = i + 1
+        t1[i] = Scalar[dtype](i + 1)
     t1[0] = 2.0
     fill(ug, 2.0)
 
-    alias attributes = AttributeVector(Attribute("axis", 2))
+    comptime attributes = AttributeVector(Attribute("axis", 2))
     var expected_grad = Tensor[dtype](t1_shape)
     expected_grad[0] = 1.0
     expected_grad[1] = 1.0
@@ -309,9 +314,9 @@ fn test_MAX_2() raises:
     )
 
 
-fn test_MEAN() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(1)
+def test_MEAN() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(1)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 1.0)
@@ -322,52 +327,52 @@ fn test_MEAN() raises:
     test_unary_op_backward[OP.MEAN, t1_shape, ug_shape](t1, ug, expected_grad)
 
 
-fn test_MEAN_0() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(1, 3)
+def test_MEAN_0() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(1, 3)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 1.0)
     fill(ug, 3.0)
 
-    alias attributes = AttributeVector(Attribute("axis", 0))
+    comptime attributes = AttributeVector(Attribute("axis", 0))
     var expected_grad = Tensor[dtype](t1_shape)
     for i in range(expected_grad.num_elements()):
-        expected_grad[i] = SIMD.cast[dtype](1.0 / t1_shape[0] * 3.0)
+        expected_grad[i] = Scalar[dtype](1.0 / Float64(t1_shape[0]) * 3.0)
 
     test_unary_op_backward[OP.MEAN, t1_shape, ug_shape, attributes](
         t1, ug, expected_grad
     )
 
 
-fn test_MEAN_1() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(2, 1)
+def test_MEAN_1() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(2, 1)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(t1, 1.0)
     fill(ug, 3.0)
 
-    alias attributes = AttributeVector(Attribute("axis", 1))
+    comptime attributes = AttributeVector(Attribute("axis", 1))
     var expected_grad = Tensor[dtype](t1_shape)
     for i in range(expected_grad.num_elements()):
-        expected_grad[i] = SIMD.cast[dtype](1.0 / t1_shape[1] * 3.0)
+        expected_grad[i] = Scalar[dtype](1.0 / Float64(t1_shape[1]) * 3.0)
 
     test_unary_op_backward[OP.MEAN, t1_shape, ug_shape, attributes](
         t1, ug, expected_grad
     )
 
 
-fn test_TRANSPOSE() raises:
-    alias t1_shape = TensorShape(2, 3, 4)
-    alias ug_shape = TensorShape(4, 3, 2)
+def test_TRANSPOSE() raises:
+    comptime t1_shape = TensorShape(2, 3, 4)
+    comptime ug_shape = TensorShape(4, 3, 2)
     var t1: Tensor[dtype] = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
 
-    fn arange(inout t: Tensor[dtype]):
+    def arange(mut t: Tensor[dtype]):
         var n = t.num_elements()
         for i in range(n):
-            t[i] = i + 1
+            t[i] = Scalar[dtype](i + 1)
 
     arange(t1)
     arange(ug)
@@ -382,14 +387,18 @@ fn test_TRANSPOSE() raises:
                     i * ug_shape[1] * ug_shape[2] + j * ug_shape[2] + k
                 ]
 
-    test_unary_op_backward[OP.TRANSPOSE, t1_shape, ug_shape](t1, ug, expected_grad)
+    test_unary_op_backward[OP.TRANSPOSE, t1_shape, ug_shape](
+        t1, ug, expected_grad
+    )
 
     # Test Transpose 1, 2, 0
-    alias ug_shape_2 = TensorShape(3, 4, 2)
+    comptime ug_shape_2 = TensorShape(3, 4, 2)
     ug = Tensor[dtype](ug_shape_2)
     arange(ug)
 
-    alias attributes_2 = AttributeVector(Attribute("axes", TensorShape(1, 2, 0)))
+    comptime attributes_2 = AttributeVector(
+        Attribute("axes", TensorShape(1, 2, 0))
+    )
     expected_grad = Tensor[dtype](t1_shape)
     for i in range(ug_shape_2[0]):
         for j in range(ug_shape_2[1]):
@@ -403,9 +412,9 @@ fn test_TRANSPOSE() raises:
     )
 
 
-fn test_FLATTEN() raises:
-    alias t1_shape = TensorShape(2, 3)
-    alias ug_shape = TensorShape(t1_shape.num_elements())
+def test_FLATTEN() raises:
+    comptime t1_shape = TensorShape(2, 3)
+    comptime ug_shape = TensorShape(t1_shape.num_elements())
     var t1 = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     fill(ug, 1.0)
@@ -413,46 +422,26 @@ fn test_FLATTEN() raises:
 
     var expected_grad1 = Tensor[dtype](t1_shape)
     fill(expected_grad1, 1.0)
-    test_unary_op_backward[OP.FLATTEN, t1_shape, ug_shape](t1, ug, expected_grad1)
+    test_unary_op_backward[OP.FLATTEN, t1_shape, ug_shape](
+        t1, ug, expected_grad1
+    )
 
 
-fn test_RESHAPE() raises:
-    alias t1_shape = TensorShape(2, 2, 5)
-    alias ug_shape = TensorShape(2, 10)
+def test_RESHAPE() raises:
+    comptime t1_shape = TensorShape(2, 2, 5)
+    comptime ug_shape = TensorShape(2, 10)
 
     var t1 = Tensor[dtype](t1_shape)
     var ug: Tensor[dtype] = Tensor[dtype](ug_shape)
     var expected_grad = Tensor[dtype](t1_shape)
     for i in range(20):
-        ug[i] = i + 1
-        expected_grad[i] = i + 1
+        ug[i] = Scalar[dtype](i + 1)
+        expected_grad[i] = Scalar[dtype](i + 1)
 
-    test_unary_op_backward[OP.RESHAPE, t1_shape, ug_shape](t1, ug, expected_grad)
+    test_unary_op_backward[OP.RESHAPE, t1_shape, ug_shape](
+        t1, ug, expected_grad
+    )
 
 
-fn main():
-    try:
-        test_ADD()
-        test_SUB()
-        test_MUL()
-        test_DIV()
-        test_DOT()
-        test_EXP()
-        test_LOG()
-        test_POW()
-        test_SUM()
-        test_SUM_0()
-        test_SUM_1()
-        test_MAX()
-        test_MAX_0()
-        test_MAX_1()
-        test_MAX_2()
-        test_MEAN()
-        test_MEAN_0()
-        test_MEAN_1()
-        test_TRANSPOSE()
-        test_FLATTEN()
-        test_RESHAPE()
-    except e:
-        print(e)
-        print("[ERROR] Error in backward pass.")
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

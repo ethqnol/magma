@@ -1,134 +1,153 @@
-from algorithm import vectorize, parallelize
-from math import exp
-from utils.numerics import min_finite, max_finite
-from memory import memcpy
+from std.algorithm.functional import vectorize
+from std.math import exp, max, min
+from std.memory import unsafe_memcpy
+from std.utils.numerics import max_finite, min_finite
+from max.algorithm import parallelize
 
-from magma import Tensor, TensorShape
-from magma.utils.tensorutils import elwise_transform
+from magma import Tensor, TensorShape, dtype, nelts
 from magma.autograd.attributes import Attribute, AttributeVector
+from magma.utils.tensorutils import elwise_transform
 
 
-@value
 struct SIGMOID:
     @staticmethod
-    fn result_shape(t1_shape: TensorShape) -> TensorShape:
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
         return t1_shape
 
     @staticmethod
     @always_inline
-    fn sigmoid[
-        type: DType, simd_width: Int
-    ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
+    def sigmoid[
+        type: DType, simd_width: SIMDLength, //
+    ](x: SIMD[type, simd_width]) -> SIMD[
+        type, simd_width
+    ] where type.is_floating_point():
         return 1 / (1 + exp(-x))
 
     @staticmethod
     @always_inline
-    fn sidmoid_bw[
-        type: DType, simd_width: Int
-    ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
-        return Self.sigmoid(x) * (1 - Self.sigmoid(x))
+    def sigmoid_bw[
+        type: DType, simd_width: SIMDLength, //
+    ](x: SIMD[type, simd_width]) -> SIMD[
+        type, simd_width
+    ] where type.is_floating_point():
+        var s = Self.sigmoid(x)
+        return s * (1 - s)
 
     @staticmethod
-    fn forward[
+    def forward[
         t1_shape: TensorShape,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
         """Forward operation of sigmoid."""
         elwise_transform[Self.sigmoid](res, t1)
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
     ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
         """Backward operation of sigmoid."""
-        # d(sigmod(x))/dx = sigmoid(x) * (1 - sigmoid(x))
         var res_grad = Tensor[dtype](ug_shape)
+        var res_ptr = res_grad.data()
+        var t1_ptr = t1.data()
+        var ug_ptr = ug.data()
 
-        @parameter
-        fn vec_sigmoid_bw[nelts: Int](idx: Int):
-            res_grad.store[nelts](
+        def vec_sigmoid_bw[
+            w: Int
+        ](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
+            res_ptr.unsafe_store(
                 idx,
-                Self.sidmoid_bw(t1.load[nelts](idx)) * ug.load[nelts](idx),
+                Self.sigmoid_bw(t1_ptr.unsafe_load[width=w](idx))
+                * ug_ptr.unsafe_load[width=w](idx),
             )
 
-        vectorize[vec_sigmoid_bw, nelts](ug_shape.num_elements())
+        vectorize[nelts](ug_shape.num_elements(), vec_sigmoid_bw)
 
         return res_grad^
 
 
 struct RELU:
     @staticmethod
-    fn result_shape(t1_shape: TensorShape) -> TensorShape:
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
         return t1_shape
 
     @staticmethod
     @always_inline
-    fn relu[
-        type: DType, simd_width: Int
-    ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
-        # x if x > 0 else 0
-        return (x > 0).select(x, 0)
+    def relu[
+        type: DType, simd_width: SIMDLength, //
+    ](x: SIMD[type, simd_width]) -> SIMD[
+        type, simd_width
+    ] where type.is_floating_point():
+        return x.gt(0).select(x, SIMD[type, simd_width](0))
 
     @staticmethod
     @always_inline
-    fn relu_bw[
+    def relu_bw[
         type: DType, simd_width: Int
     ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
-        # 1 if x > 0 else 0
-        return (x > 0).select[type](1, 0)
+        return x.gt(0).select(
+            SIMD[type, simd_width](1), SIMD[type, simd_width](0)
+        )
 
     @staticmethod
-    fn forward[
+    def forward[
         t1_shape: TensorShape,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
         """Forward operation of relu."""
         elwise_transform[Self.relu](res, t1)
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
     ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
         """Backward operation of relu."""
-        # d(relu(x))/dx = 1 if x > 0 else 0. We also give 0 to x = 0 instead of undefined.
         var res_grad = Tensor[dtype](ug_shape)
+        var res_ptr = res_grad.data()
+        var t1_ptr = t1.data()
+        var ug_ptr = ug.data()
 
-        @parameter
-        fn vec_relu_bw[nelts: Int](idx: Int):
-            res_grad.store[nelts](
-                idx, Self.relu_bw(t1.load[nelts](idx)) * ug.load[nelts](idx)
+        def vec_relu_bw[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
+            res_ptr.unsafe_store(
+                idx,
+                Self.relu_bw(t1_ptr.unsafe_load[width=w](idx))
+                * ug_ptr.unsafe_load[width=w](idx),
             )
 
-        vectorize[vec_relu_bw, nelts](ug_shape.num_elements())
+        vectorize[nelts](ug_shape.num_elements(), vec_relu_bw)
 
         return res_grad^
 
 
 struct LEAKYRELU:
     @staticmethod
-    fn result_shape(t1_shape: TensorShape) -> TensorShape:
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
         return t1_shape
 
     @staticmethod
-    fn forward[
+    def forward[
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
         """Forward operation of leaky_relu."""
 
-        fn leaky_relu[
+        def leaky_relu[
             type: DType,
-            simd_width: Int,
-        ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
-            var negative_slope = attributes["negative_slope"].value().to_scalar[
-                type
-            ]()
-            return (x > 0).select(x, x * negative_slope)
+            simd_width: SIMDLength,
+            //,
+        ](x: SIMD[type, simd_width]) -> SIMD[
+            type, simd_width
+        ] where type.is_floating_point():
+            var negative_slope = (
+                attributes["negative_slope"]
+                .or_else(Attribute("negative_slope", 0.01))
+                .to_scalar[type]()
+            )
+            return x.gt(0).select(x, x * negative_slope)
 
         elwise_transform[leaky_relu](res, t1)
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
         attributes: AttributeVector,
@@ -136,140 +155,179 @@ struct LEAKYRELU:
         """Backward operation of leaky_relu."""
 
         @always_inline
-        fn leaky_relu_bw[
+        def leaky_relu_bw[
             type: DType, simd_width: Int
         ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
-            var negative_slope = attributes["negative_slope"].value().to_scalar[
-                type
-            ]()
-
-            return (x > 0).select[type](1, negative_slope)
-
-        var res_grad = Tensor[dtype](ug_shape)
-
-        @parameter
-        fn vec_leaky_relu_bw[nelts: Int](idx: Int):
-            res_grad.store[nelts](
-                idx,
-                leaky_relu_bw(t1.load[nelts](idx)) * ug.load[nelts](idx),
+            var negative_slope = (
+                attributes["negative_slope"]
+                .or_else(Attribute("negative_slope", 0.01))
+                .to_scalar[type]()
+            )
+            return x.gt(0).select(
+                SIMD[type, simd_width](1),
+                SIMD[type, simd_width](negative_slope),
             )
 
-        vectorize[vec_leaky_relu_bw, nelts](ug_shape.num_elements())
+        var res_grad = Tensor[dtype](ug_shape)
+        var res_ptr = res_grad.data()
+        var t1_ptr = t1.data()
+        var ug_ptr = ug.data()
+
+        def vec_leaky_relu_bw[
+            w: Int
+        ](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
+            res_ptr.unsafe_store(
+                idx,
+                leaky_relu_bw(t1_ptr.unsafe_load[width=w](idx))
+                * ug_ptr.unsafe_load[width=w](idx),
+            )
+
+        vectorize[nelts](ug_shape.num_elements(), vec_leaky_relu_bw)
 
         return res_grad^
 
 
 struct TANH:
     @staticmethod
-    fn result_shape(t1_shape: TensorShape) -> TensorShape:
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
         return t1_shape
 
     @staticmethod
     @always_inline
-    fn tanh[
-        type: DType, simd_width: Int
-    ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
+    def tanh[
+        type: DType, simd_width: SIMDLength, //
+    ](x: SIMD[type, simd_width]) -> SIMD[
+        type, simd_width
+    ] where type.is_floating_point():
         return (exp(x) - exp(-x)) / (exp(x) + exp(-x))
 
     @staticmethod
     @always_inline
-    fn tanh_bw[
-        type: DType, simd_width: Int
-    ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
-        return 1 - pow(Self.tanh(x), 2)
+    def tanh_bw[
+        type: DType, simd_width: SIMDLength, //
+    ](x: SIMD[type, simd_width]) -> SIMD[
+        type, simd_width
+    ] where type.is_floating_point():
+        var t = Self.tanh(x)
+        return 1 - t * t
 
     @staticmethod
-    fn forward[
+    def forward[
         t1_shape: TensorShape,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
         """Forward operation of tanh."""
         elwise_transform[Self.tanh](res, t1)
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
     ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
         """Backward operation of tanh."""
-        # d(tanh(x))/dx = 1 - tanh(x) ** 2
         var res_grad = Tensor[dtype](ug_shape)
+        var res_ptr = res_grad.data()
+        var t1_ptr = t1.data()
+        var ug_ptr = ug.data()
 
-        @parameter
-        fn vec_tanh_bw[nelts: Int](idx: Int):
-            res_grad.store[nelts](
-                idx, Self.tanh_bw(t1.load[nelts](idx)) * ug.load[nelts](idx)
+        def vec_tanh_bw[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
+            res_ptr.unsafe_store(
+                idx,
+                Self.tanh_bw(t1_ptr.unsafe_load[width=w](idx))
+                * ug_ptr.unsafe_load[width=w](idx),
             )
 
-        vectorize[vec_tanh_bw, nelts](ug_shape.num_elements())
+        vectorize[nelts](ug_shape.num_elements(), vec_tanh_bw)
 
         return res_grad^
 
 
 struct CLIP:
     @staticmethod
-    fn result_shape(t_shape: TensorShape) -> TensorShape:
+    def result_shape(t_shape: TensorShape) -> TensorShape:
         return t_shape
 
     @staticmethod
-    fn forward[
+    def forward[
         t_shape: TensorShape, attributes: AttributeVector
-    ](inout res: Tensor[dtype], t: Tensor[dtype]):
-        """
-        Forward pass of the clip operation.
-        """
-        alias min_attr = attributes["min"]
-        alias max_attr = attributes["max"]
+    ](mut res: Tensor[dtype], t: Tensor[dtype]):
+        """Forward pass of the clip operation."""
+        comptime min_attr = attributes["min"]
+        comptime max_attr = attributes["max"]
 
-        var min_val = min_attr.value().to_scalar[
-            dtype
-        ]() if min_attr else min_finite[dtype]()
-        var max_val = max_attr.value().to_scalar[
-            dtype
-        ]() if max_attr else max_finite[dtype]()
+        var min_val: Scalar[dtype]
+        comptime if min_attr:
+            min_val = min_attr.value().to_scalar[dtype]()
+        else:
+            min_val = min_finite[dtype]()
 
-        @parameter
-        fn vec_clip[nelts: Int](i: Int):
-            res.store[nelts](i, max(min(t.load[nelts](i), max_val), min_val))
+        var max_val: Scalar[dtype]
+        comptime if max_attr:
+            max_val = max_attr.value().to_scalar[dtype]()
+        else:
+            max_val = max_finite[dtype]()
 
-        vectorize[vec_clip, nelts, size = t_shape.num_elements()]()
+        var res_ptr = res.data()
+        var t_ptr = t.data()
+
+        def vec_clip[
+            w: Int
+        ](i: Int) {imm res_ptr, imm t_ptr, imm min_val, imm max_val}:
+            res_ptr.unsafe_store(
+                i, t_ptr.unsafe_load[width=w](i).clamp(min_val, max_val)
+            )
+
+        vectorize[nelts](t_shape.num_elements(), vec_clip)
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t_shape: TensorShape,
         attributes: AttributeVector = AttributeVector(),
     ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
         """Backward operation of clip."""
-        alias min_attr = attributes["min"]
-        alias max_attr = attributes["max"]
+        comptime min_attr = attributes["min"]
+        comptime max_attr = attributes["max"]
 
-        var min_val = min_attr.value().to_scalar[
-            dtype
-        ]() if min_attr else min_finite[dtype]()
-        var max_val = max_attr.value().to_scalar[
-            dtype
-        ]() if max_attr else max_finite[dtype]()
+        var min_val: Scalar[dtype]
+        comptime if min_attr:
+            min_val = min_attr.value().to_scalar[dtype]()
+        else:
+            min_val = min_finite[dtype]()
+
+        var max_val: Scalar[dtype]
+        comptime if max_attr:
+            max_val = max_attr.value().to_scalar[dtype]()
+        else:
+            max_val = max_finite[dtype]()
 
         var res_grad = Tensor[dtype](t_shape)
+        var res_ptr = res_grad.data()
+        var t_ptr = t.data()
+        var ug_ptr = ug.data()
 
-        @parameter
-        fn vec_clip_bw[nelts: Int](i: Int):
-            var val = t.load[nelts](i)
-            res_grad.store[nelts](
+        def vec_clip_bw[
+            w: Int
+        ](
+            i: Int,
+        ) {
+            imm res_ptr, imm t_ptr, imm ug_ptr, imm min_val, imm max_val
+        }:
+            var val = t_ptr.unsafe_load[width=w](i)
+            res_ptr.unsafe_store(
                 i,
-                ((val >= min_val) * (val <= max_val)).select(
-                    ug.load[nelts](i), 0
+                (val.ge(min_val) & val.le(max_val)).select(
+                    ug_ptr.unsafe_load[width=w](i), SIMD[dtype, w](0)
                 ),
             )
 
-        vectorize[vec_clip_bw, nelts, size = t_shape.num_elements()]()
+        vectorize[nelts](t_shape.num_elements(), vec_clip_bw)
 
         return res_grad^
 
 
 struct SQUEEZE:
     @staticmethod
-    fn result_shape(
+    def result_shape(
         t1_shape: TensorShape, attributes: AttributeVector
     ) -> TensorShape:
         var dim = attributes["dims"]
@@ -286,31 +344,32 @@ struct SQUEEZE:
         return TensorShape(new_shape)
 
     @staticmethod
-    fn forward[
+    def forward[
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
-        memcpy(res.data(), t1.data(), t1.num_elements())
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+        unsafe_memcpy(dest=res.data(), src=t1.data(), count=t1.num_elements())
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
     ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
         var res_grad = Tensor[dtype](t1_shape)
-        memcpy(res_grad.data(), ug.data(), ug.num_elements())
+        unsafe_memcpy(
+            dest=res_grad.data(), src=ug.data(), count=ug.num_elements()
+        )
         return res_grad^
 
 
 struct UNSQUEEZE:
     @staticmethod
-    fn result_shape(
+    def result_shape(
         t1_shape: TensorShape, attributes: AttributeVector
     ) -> TensorShape:
         var dim = attributes["dims"]
         var dims_to_squeeze = dim.value().to_shape() if dim else TensorShape()
 
-        # Position in the expanded dims where the new dim (or dims) is placed.
         var new_rank = t1_shape.rank() + dims_to_squeeze.rank()
 
         var new_shape = List[Int]()
@@ -325,72 +384,72 @@ struct UNSQUEEZE:
         return TensorShape(new_shape)
 
     @staticmethod
-    fn forward[
+    def forward[
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
-        memcpy(res.data(), t1.data(), t1.num_elements())
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+        unsafe_memcpy(dest=res.data(), src=t1.data(), count=t1.num_elements())
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
     ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
         var res_grad = Tensor[dtype](t1_shape)
-        memcpy(res_grad.data(), ug.data(), ug.num_elements())
+        unsafe_memcpy(
+            dest=res_grad.data(), src=ug.data(), count=ug.num_elements()
+        )
         return res_grad^
 
 
 struct SLICE:
     @staticmethod
-    fn adjust_boundary(slice: Int, dim_size: Int) -> Int:
-        # Adjust negative indices & ensure they are within bounds.
+    def adjust_boundary(slice: Int, dim_size: Int) -> Int:
         var s = slice if slice >= 0 else dim_size + slice
         return max(min(s, dim_size), 0)
 
     @staticmethod
-    fn default_starts(shape: List[Int]) -> List[Int]:
-        var starts = List[Int]()
-        for i in range(len(shape)):
-            starts.append(0)
-        return starts^
+    def default_starts(shape: List[Int]) -> List[Int]:
+        return List[Int](length=len(shape), fill=0)
 
     @staticmethod
-    fn default_ends(shape: List[Int]) -> List[Int]:
-        var ends = List[Int]()
-        for i in range(len(shape)):
-            ends.append(shape[i])
-        return ends^
+    def default_ends(shape: List[Int]) -> List[Int]:
+        return shape.copy()
 
     @staticmethod
-    fn default_steps(shape: List[Int]) -> List[Int]:
-        var steps = List[Int]()
-        for i in range(len(shape)):
-            steps.append(1)
-        return steps^
+    def default_steps(shape: List[Int]) -> List[Int]:
+        return List[Int](length=len(shape), fill=1)
 
     @staticmethod
-    fn default_axes(shape: TensorShape) -> List[Int]:
-        # NOTE: axes can't be negative
+    def default_axes(shape: TensorShape) -> List[Int]:
         var axes = List[Int]()
         for i in range(shape.rank()):
             axes.append(i)
         return axes^
 
     @staticmethod
-    fn result_shape(
+    def result_shape(
         t1_shape: TensorShape, attributes: AttributeVector
     ) -> TensorShape:
-        # NOTE: Starts and ends have to be of the same size
-        # NOTE: If axes not provided, starts and ends have to be of the same size as t1_shape
-        var starts = attributes["starts"].value().to_list()
-        var ends = attributes["ends"].value().to_list()
-        var steps = attributes["steps"].value().to_list() if attributes[
-            "steps"
-        ] else Self.default_steps(starts)
-        var axes = attributes["axes"].value().to_list() if attributes[
-            "axes"
-        ] else Self.default_axes(t1_shape)
+        var starts_attr = attributes["starts"]
+        var ends_attr = attributes["ends"]
+        if not starts_attr or not ends_attr:
+            return t1_shape
+
+        var starts = starts_attr.value().to_list()
+        var ends = ends_attr.value().to_list()
+        var steps_attr = attributes["steps"]
+        var steps = (
+            steps_attr.value().to_list() if steps_attr else Self.default_steps(
+                starts
+            )
+        )
+        var axes_attr = attributes["axes"]
+        var axes = (
+            axes_attr.value().to_list() if axes_attr else Self.default_axes(
+                t1_shape
+            )
+        )
 
         var new_shape = t1_shape
         for i in range(len(starts)):
@@ -406,16 +465,12 @@ struct SLICE:
         return new_shape
 
     @staticmethod
-    fn reorder_positions[
+    def reorder_positions[
         id: Int
-    ](original: List[Int], axes: List[Int], t1_shape: List[Int]) -> List[
-        Int
-    ]:
-        # Reorder the starts (id=0), ends (id=1) or steps (id=2) to match the order of the axes
+    ](original: List[Int], axes: List[Int], t1_shape: List[Int]) -> TensorShape:
         var updated: List[Int]
 
-        @parameter
-        if id == 0:
+        comptime if id == 0:
             updated = Self.default_starts(t1_shape)
         elif id == 1:
             updated = Self.default_ends(t1_shape)
@@ -428,80 +483,80 @@ struct SLICE:
                 original[i], t1_shape[axis]
             )
 
-        return updated^
+        return TensorShape(updated)
 
-    # NOTE: For now you can't have recursive function as parameter functions.
-    # NOTE: From testing it seems a recursive function is almost the same speed as doing multiple nested for loops.
     @staticmethod
-    fn recursive_iters_slice[
+    def recursive_iters_slice[
         shape: TensorShape,
         original_shape: TensorShape,
-        steps: List[Int],
-        starts: List[Int],
-        ends: List[Int],
+        steps: TensorShape,
+        starts: TensorShape,
+        ends: TensorShape,
         backward_op: Bool = False,
     ](
-        inout res: Tensor[dtype],
-        t1: Tensor[dtype],
+        res_ptr: MutPointer[Scalar[dtype], _],
+        t1_ptr: ImmPointer[Scalar[dtype], _],
         last_dims: Int,
         position: Int,
         last_position: Int,
         idx: Int,
         idx_original: Int,
     ):
-        alias strides = shape.strides()
-        alias t1_strides = original_shape.strides()
+        comptime strides = shape.strides()
+        comptime t1_strides = original_shape.strides()
 
         var idx_temp = idx
-        var idx_original_temp = starts[position] * t1_strides[
-            position
-        ] + idx_original
+        var idx_original_temp = (
+            starts[position] * t1_strides[position] + idx_original
+        )
 
         if position == last_position + 1:
-            # Work on the last dimensions
-            alias position = shape.rank() - 1
-            alias stride = t1_strides[position] * steps[position]
+            comptime last_pos = shape.rank() - 1
+            comptime stride = t1_strides[last_pos] * steps[last_pos]
 
-            @parameter
-            fn v_slice[nelts: Int](k: Int):
-                @parameter
-                if not backward_op:
-
-                    @parameter
-                    if steps[position] == 1:
-                        res.store[nelts](
-                            idx_temp + k, t1.load[nelts](idx_original_temp)
+            def v_slice[
+                w: Int
+            ](k: Int) {
+                imm res_ptr, imm t1_ptr, imm idx_temp, mut idx_original_temp
+            }:
+                comptime if not backward_op:
+                    comptime if steps[last_pos] == 1:
+                        res_ptr.unsafe_store(
+                            idx_temp + k,
+                            t1_ptr.unsafe_load[width=w](idx_original_temp),
                         )
                     else:
-                        res.store[nelts](
+                        res_ptr.unsafe_store(
                             idx_temp + k,
-                            t1.data()
-                            .offset(idx_original_temp)
-                            .strided_load[width=nelts](stride),
+                            t1_ptr.unsafe_offset(
+                                idx_original_temp
+                            ).unsafe_strided_load[width=w](stride),
                         )
                 else:
-
-                    @parameter
-                    if steps[position] == 1:
-                        res.store[nelts](idx_original_temp, t1.load[nelts](idx_temp + k))
+                    comptime if steps[last_pos] == 1:
+                        res_ptr.unsafe_store(
+                            idx_original_temp,
+                            t1_ptr.unsafe_load[width=w](idx_temp + k),
+                        )
                     else:
-                        res.data().offset(idx_original_temp).strided_store[width=nelts](
-                            t1.load[nelts](idx_temp + k),
-                            stride
+                        res_ptr.unsafe_offset(
+                            idx_original_temp
+                        ).unsafe_strided_store[width=w](
+                            t1_ptr.unsafe_load[width=w](idx_temp + k),
+                            stride,
                         )
 
-                idx_original_temp += stride * nelts
+                idx_original_temp += stride * w
 
-            vectorize[v_slice, nelts](last_dims)
-
+            vectorize[nelts](last_dims, v_slice)
             return
 
         for _ in range(shape[position]):
             Self.recursive_iters_slice[
                 shape, original_shape, steps, starts, ends, backward_op
             ](
-                res,
-                t1,
+                res_ptr,
+                t1_ptr,
                 last_dims,
                 position + 1,
                 last_position,
@@ -513,17 +568,16 @@ struct SLICE:
             idx_original_temp += steps[position] * t1_strides[position]
 
     @staticmethod
-    fn slice_kernel[
+    def slice_kernel[
         res_shape: TensorShape,
         original_shape: TensorShape,
-        steps: List[Int],
-        starts: List[Int],
-        ends: List[Int],
+        steps: TensorShape,
+        starts: TensorShape,
+        ends: TensorShape,
         backward_op: Bool = False,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
-        alias strides = original_shape.strides()
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+        comptime strides = original_shape.strides()
 
-        # Get the dimensions for vectorization
         var last_dims = 1
         var positions_to_skip = 0
         for i in range(res_shape.rank() - 1, -1, -1):
@@ -534,7 +588,6 @@ struct SLICE:
             if starts[i] != 0 or ends[i] != original_shape[i] or steps[i] != 1:
                 break
 
-        # Get the dimensions for the first loop
         var first_dims = 1
         var start_position = 0
         for i in range(res_shape.rank() - positions_to_skip):
@@ -544,65 +597,109 @@ struct SLICE:
             start_position += 1
 
         var middle_dims = res_shape.num_elements() // last_dims // first_dims
+        var res_ptr = res.data()
+        var t1_ptr = t1.data()
+        var last_pos = res_shape.rank() - 1 - positions_to_skip
+        var orig_stride = (
+            0 if start_position == 0 else strides[start_position - 1]
+        )
 
-        @parameter
-        fn p_slice(i: Int):
+        def p_slice(
+            i: Int,
+        ) {
+            imm res_ptr,
+            imm t1_ptr,
+            imm last_dims,
+            imm start_position,
+            imm last_pos,
+            imm middle_dims,
+            imm orig_stride,
+        }:
             Self.recursive_iters_slice[
                 res_shape, original_shape, steps, starts, ends, backward_op
             ](
-                res,
-                t1,
+                res_ptr,
+                t1_ptr,
                 last_dims,
                 start_position,
-                res_shape.rank() - 1 - positions_to_skip,
+                last_pos,
                 i * middle_dims * last_dims,
-                i * strides[start_position - 1],
+                i * orig_stride,
             )
 
-        parallelize[p_slice](first_dims)
+        parallelize(p_slice, first_dims)
 
     @staticmethod
-    fn forward[
+    def _extract_axes[
+        t1_shape: TensorShape, attributes: AttributeVector
+    ]() -> List[Int]:
+        comptime axes_attr = attributes["axes"]
+        comptime if axes_attr:
+            return axes_attr.value().to_list()
+        else:
+            return Self.default_axes(t1_shape)
+
+    @staticmethod
+    def _extract_steps[
+        t1_shape: TensorShape, attributes: AttributeVector
+    ](axes: List[Int],) -> TensorShape:
+        comptime steps_attr = attributes["steps"]
+        comptime if steps_attr:
+            return Self.reorder_positions[2](
+                steps_attr.value().to_list(), axes, t1_shape.to_list()
+            )
+        else:
+            return TensorShape(Self.default_steps(t1_shape.to_list()))
+
+    @staticmethod
+    def forward[
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](inout res: Tensor[dtype], t1: Tensor[dtype]):
-        alias axes = attributes["axes"].value().to_list() if attributes[
-            "axes"
-        ] else Self.default_axes(t1_shape)
-        alias starts = Self.reorder_positions[0](
-            attributes["starts"].value().to_list(), axes, t1_shape.to_list()
+    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+        comptime axes = Self._extract_axes[t1_shape, attributes]()
+        comptime starts = Self.reorder_positions[0](
+            attributes["starts"]
+            .or_else(Attribute("starts", TensorShape(0)))
+            .to_list(),
+            axes,
+            t1_shape.to_list(),
         )
-        alias ends = Self.reorder_positions[1](
-            attributes["ends"].value().to_list(), axes, t1_shape.to_list()
+        comptime ends = Self.reorder_positions[1](
+            attributes["ends"]
+            .or_else(Attribute("ends", TensorShape(0)))
+            .to_list(),
+            axes,
+            t1_shape.to_list(),
         )
-        alias steps = Self.reorder_positions[2](
-            attributes["steps"].value().to_list(), axes, t1_shape.to_list()
-        ) if attributes["steps"] else Self.default_steps(t1_shape.to_list())
-
-        alias res_shape = Self.result_shape(t1_shape, attributes)
+        comptime steps = Self._extract_steps[t1_shape, attributes](axes)
+        comptime res_shape = Self.result_shape(t1_shape, attributes)
 
         Self.slice_kernel[res_shape, t1_shape, steps, starts, ends, False](
             res, t1
         )
 
     @staticmethod
-    fn backward[
+    def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
         attributes: AttributeVector = AttributeVector(),
     ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
-        alias axes = attributes["axes"].value().to_list() if attributes[
-            "axes"
-        ] else Self.default_axes(t1_shape)
-        alias starts = Self.reorder_positions[0](
-            attributes["starts"].value().to_list(), axes, t1_shape.to_list()
+        comptime axes = Self._extract_axes[t1_shape, attributes]()
+        comptime starts = Self.reorder_positions[0](
+            attributes["starts"]
+            .or_else(Attribute("starts", TensorShape(0)))
+            .to_list(),
+            axes,
+            t1_shape.to_list(),
         )
-        alias ends = Self.reorder_positions[1](
-            attributes["ends"].value().to_list(), axes, t1_shape.to_list()
+        comptime ends = Self.reorder_positions[1](
+            attributes["ends"]
+            .or_else(Attribute("ends", TensorShape(0)))
+            .to_list(),
+            axes,
+            t1_shape.to_list(),
         )
-        alias steps = Self.reorder_positions[2](
-            attributes["steps"].value().to_list(), axes, t1_shape.to_list()
-        ) if attributes["steps"] else Self.default_steps(t1_shape.to_list())
+        comptime steps = Self._extract_steps[t1_shape, attributes](axes)
 
         var res_grad = Tensor[dtype](t1_shape)
 

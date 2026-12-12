@@ -1,102 +1,93 @@
-from .basics import (
-    ADD,
-    SUB,
-    MUL,
-    DIV,
-    EXP,
-    LOG,
-    POW,
-    DOT,
-    SUM,
-    MEAN,
-    MAX,
-    FLATTEN,
-    RESHAPE,
-    TRANSPOSE,
-    FMA,
-)
-from .mlops import (
-    SIGMOID,
-    RELU,
-    LEAKYRELU,
-    TANH,
-    CLIP,
-    SQUEEZE,
-    UNSQUEEZE,
-    SLICE,
-)
-from .dynamics import CONCAT, SPLIT
-from .conv import CONV2D
-from .pool import MAXPOOL2D
-
-from magma import Tensor, TensorShape
+from magma import Tensor, TensorShape, dtype
 from magma.nn.model import Parameters
 from magma.utils.bytes import Bytes
-from magma.utils.tensorutils import broadcast_shapes, accumulate_grad
+from magma.utils.tensorutils import accumulate_grad, broadcast_shapes
+
 from ..attributes import AttributeVector
+from ..symbol import Symbol
+from .basics import (
+    ADD,
+    DIV,
+    DOT,
+    EXP,
+    FLATTEN,
+    FMA,
+    LOG,
+    MAX,
+    MEAN,
+    MUL,
+    POW,
+    RESHAPE,
+    SUB,
+    SUM,
+    TRANSPOSE,
+)
+from .conv import CONV2D
+from .dynamics import CONCAT, SPLIT
+from .mlops import (
+    CLIP,
+    LEAKYRELU,
+    RELU,
+    SIGMOID,
+    SLICE,
+    SQUEEZE,
+    TANH,
+    UNSQUEEZE,
+)
+from .pool import MAXPOOL2D
 
 
-# Define operators as named parameter expression
-@value
-@register_passable("trivial")
-struct OP(Stringable, Writable):
-    """
-    Compile time Operators list.
-    """
+struct OP(Equatable, TrivialRegisterPassable, Writable):
+    """Compile time Operators list."""
 
-    alias ADD = OP(0, "ADD")
-    alias SUB = OP(1, "SUB")
-    alias MUL = OP(2, "MUL")
-    alias DIV = OP(3, "DIV")
-    alias EXP = OP(4, "EXP")
-    alias LOG = OP(5, "LOG")
-    alias POW = OP(6, "POW")
-    alias DOT = OP(7, "DOT")
-    alias SUM = OP(8, "SUM")
-    alias MEAN = OP(9, "MEAN")
-    alias MAX = OP(10, "MAX")
-    alias FLATTEN = OP(11, "FLATTEN")
-    alias RESHAPE = OP(12, "RESHAPE")
-    alias SIGMOID = OP(13, "SIGMOID")
-    alias RELU = OP(14, "RELU")
-    alias TANH = OP(15, "TANH")
-    alias CONV2D = OP(16, "CONV2D")
-    alias TRANSPOSE = OP(17, "TRANSPOSE")
-    alias MAXPOOL2D = OP(18, "MAXPOOL2D")
-    alias FMA = OP(19, "FMA")
-    alias CLIP = OP(20, "CLIP")
-    alias SQUEEZE = OP(21, "SQUEEZE")
-    alias UNSQUEEZE = OP(22, "UNSQUEEZE")
-    alias CONCAT = OP(23, "CONCAT", dynamic=True)
-    alias SPLIT = OP(24, "SPLIT", dynamic=True)
-    alias SLICE = OP(25, "SLICE")
-    alias LEAKYRELU = OP(28, "LEAKYRELU")
+    comptime ADD = OP(0, "ADD")
+    comptime SUB = OP(1, "SUB")
+    comptime MUL = OP(2, "MUL")
+    comptime DIV = OP(3, "DIV")
+    comptime EXP = OP(4, "EXP")
+    comptime LOG = OP(5, "LOG")
+    comptime POW = OP(6, "POW")
+    comptime DOT = OP(7, "DOT")
+    comptime SUM = OP(8, "SUM")
+    comptime MEAN = OP(9, "MEAN")
+    comptime MAX = OP(10, "MAX")
+    comptime FLATTEN = OP(11, "FLATTEN")
+    comptime RESHAPE = OP(12, "RESHAPE")
+    comptime SIGMOID = OP(13, "SIGMOID")
+    comptime RELU = OP(14, "RELU")
+    comptime TANH = OP(15, "TANH")
+    comptime CONV2D = OP(16, "CONV2D")
+    comptime TRANSPOSE = OP(17, "TRANSPOSE")
+    comptime MAXPOOL2D = OP(18, "MAXPOOL2D")
+    comptime FMA = OP(19, "FMA")
+    comptime CLIP = OP(20, "CLIP")
+    comptime SQUEEZE = OP(21, "SQUEEZE")
+    comptime UNSQUEEZE = OP(22, "UNSQUEEZE")
+    comptime CONCAT = OP(23, "CONCAT", dynamic=True)
+    comptime SPLIT = OP(24, "SPLIT", dynamic=True)
+    comptime SLICE = OP(25, "SLICE")
+    comptime LEAKYRELU = OP(28, "LEAKYRELU")
 
     var id: UInt8
     var name: Bytes[16]
     var dynamic: Bool
 
-    fn __init__(inout self, id: UInt8, name: String, dynamic: Bool = False):
+    def __init__(out self, id: UInt8, name: String, dynamic: Bool = False):
         self.id = id
         self.name = Bytes[16](name)
         self.dynamic = dynamic
 
-    fn __eq__(self, other: OP) -> Bool:
+    def __eq__(self, other: Self) -> Bool:
         return self.id == other.id
-    
-    fn write_to[W: Writer](self, mut writer: W):
-        writer.write(str(self.name))
 
-    fn __str__(self) -> String:
-        return String.write(self)
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write(self.name)
 
 
-fn static_result_shape(
-    op: OP, operands: VariadicList[Symbol], attributes: AttributeVector
+def static_result_shape(
+    op: OP, operands: VariadicList[Symbol, ...], attributes: AttributeVector
 ) -> TensorShape:
-    """
-    Static result shape for operators.
-    """
+    """Static result shape for operators."""
     if len(operands) == 1:
         return static_result_shape(op, operands[0].shape, attributes)
     elif len(operands) == 2:
@@ -116,12 +107,10 @@ fn static_result_shape(
         return TensorShape()
 
 
-fn static_result_shape(
+def static_result_shape(
     op: OP, t1_shape: TensorShape, attributes: AttributeVector
 ) -> TensorShape:
-    """
-    Static result shape for unary operators.
-    """
+    """Static result shape for unary operators."""
     if op == OP.EXP:
         return EXP.result_shape(t1_shape)
     elif op == OP.LOG:
@@ -161,15 +150,13 @@ fn static_result_shape(
         return TensorShape(-1)
 
 
-fn static_result_shape(
+def static_result_shape(
     op: OP,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     attributes: AttributeVector,
 ) -> TensorShape:
-    """
-    Static result shape for binary operators.
-    """
+    """Static result shape for binary operators."""
     if op == OP.ADD:
         return ADD.result_shape(t1_shape, t2_shape)
     elif op == OP.SUB:
@@ -183,22 +170,18 @@ fn static_result_shape(
     elif op == OP.DOT:
         return DOT.result_shape(t1_shape, t2_shape)
     else:
-        # We can't print at compile time (at least for now it crashes at comp time with an error)
         print("[ERROR] Operator not found.")
         return TensorShape(-1, -1)
 
 
-fn static_result_shape(
+def static_result_shape(
     op: OP,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     t3_shape: TensorShape,
     attributes: AttributeVector,
 ) -> TensorShape:
-    """
-    Static result shape for ternary operators.
-    """
-
+    """Static result shape for ternary operators."""
     if op == OP.CONV2D:
         return CONV2D.result_shape(t1_shape, t2_shape, t3_shape, attributes)
     elif op == OP.FMA:
@@ -208,15 +191,30 @@ fn static_result_shape(
         return TensorShape(-1, -1)
 
 
-fn dynamic_result_shape(
+def dynamic_result_shape(
     op: OP,
-    operands: VariadicList[Symbol],
+    operand: Symbol,
     attributes: AttributeVector,
 ) -> List[TensorShape]:
-    """
-    Static result shape for dynamic operators.
-    """
-    # Unknown number of inputs and outputs.
+    """Static result shape for single-operand dynamic operators."""
+    var input_shapes: List[TensorShape] = [operand.shape]
+
+    if op == OP.CONCAT:
+        return CONCAT.result_shape(input_shapes, attributes)
+    elif op == OP.SPLIT:
+        return SPLIT.result_shape(input_shapes, attributes)
+    else:
+        print("[ERROR] Operator not found.")
+        var res: List[TensorShape] = [TensorShape(-1)]
+        return res^
+
+
+def dynamic_result_shape(
+    op: OP,
+    operands: VariadicList[Symbol, ...],
+    attributes: AttributeVector,
+) -> List[TensorShape]:
+    """Static result shape for dynamic operators."""
     var input_shapes = List[TensorShape]()
     for operand in operands:
         input_shapes.append(operand.shape)
@@ -227,18 +225,15 @@ fn dynamic_result_shape(
         return SPLIT.result_shape(input_shapes, attributes)
     else:
         print("[ERROR] Operator not found.")
-        return List[TensorShape](TensorShape(-1))
+        var res: List[TensorShape] = [TensorShape(-1)]
+        return res^
 
 
-fn forward_op[
+def forward_op[
     op: OP, t1_shape: TensorShape, attributes: AttributeVector
-](inout res: Tensor[dtype], t1: Tensor[dtype]):
-    """
-    Forward pass for unary operators.
-    """
-
-    @parameter
-    if op == OP.EXP:
+](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    """Forward pass for unary operators."""
+    comptime if op == OP.EXP:
         EXP.forward[t1_shape](res, t1)
     elif op == OP.LOG:
         LOG.forward[t1_shape](res, t1)
@@ -276,18 +271,14 @@ fn forward_op[
         print("[ERROR] Operator not found.")
 
 
-fn forward_op[
+def forward_op[
     op: OP,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     attributes: AttributeVector,
-](inout res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
-    """
-    Forward pass for binary operators.
-    """
-
-    @parameter
-    if op == OP.ADD:
+](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
+    """Forward pass for binary operators."""
+    comptime if op == OP.ADD:
         ADD.forward[t1_shape, t2_shape](res, t1, t2)
     elif op == OP.SUB:
         SUB.forward[t1_shape, t2_shape](res, t1, t2)
@@ -303,24 +294,20 @@ fn forward_op[
         print("[ERROR] Operator not found.")
 
 
-fn forward_op[
+def forward_op[
     op: OP,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     t3_shape: TensorShape,
     attributes: AttributeVector,
 ](
-    inout res: Tensor[dtype],
+    mut res: Tensor[dtype],
     t1: Tensor[dtype],
     t2: Tensor[dtype],
     t3: Tensor[dtype],
 ):
-    """
-    Forward pass for ternary operators.
-    """
-
-    @parameter
-    if op == OP.CONV2D:
+    """Forward pass for ternary operators."""
+    comptime if op == OP.CONV2D:
         CONV2D.forward[t1_shape, t2_shape, t3_shape, attributes](
             res, t1, t2, t3
         )
@@ -330,18 +317,12 @@ fn forward_op[
         print("[ERROR] Operator not found.")
 
 
-fn forward_op[
+def forward_op[
     op: OP,
     attributes: AttributeVector,
-](
-    inputs: List[Symbol],
-    outputs: List[Symbol],
-    inout parameters: Parameters,
-):
-    """
-    Forward pass for dynamic operators.
-    """
-    if op == OP.CONCAT:
+](inputs: List[Symbol], outputs: List[Symbol], mut parameters: Parameters,):
+    """Forward pass for dynamic operators."""
+    comptime if op == OP.CONCAT:
         CONCAT.forward[attributes](inputs, outputs, parameters)
     elif op == OP.SPLIT:
         SPLIT.forward[attributes](inputs, outputs, parameters)
@@ -349,20 +330,17 @@ fn forward_op[
         print("[ERROR] Operator not found.")
 
 
-fn backward_op[
+def backward_op[
     tensor_id: Int,
     op: OP,
     ug_shape: TensorShape,
     t1_shape: TensorShape,
     attributes: AttributeVector,
-](ug: Tensor[dtype], t1: Tensor[dtype], inout grad: Tensor[dtype]):
-    """
-    Backward pass for unary operators.
-    """
+](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    """Backward pass for unary operators."""
     var res_grad: Tensor[dtype]
 
-    @parameter
-    if op == OP.EXP:
+    comptime if op == OP.EXP:
         res_grad = EXP.backward[ug_shape, t1_shape](ug, t1)
     elif op == OP.LOG:
         res_grad = LOG.backward[ug_shape, t1_shape](ug, t1)
@@ -403,7 +381,7 @@ fn backward_op[
     accumulate_grad(grad, res_grad)
 
 
-fn backward_op[
+def backward_op[
     tensor_id: Int,
     op: OP,
     ug_shape: TensorShape,
@@ -414,15 +392,12 @@ fn backward_op[
     ug: Tensor[dtype],
     t1: Tensor[dtype],
     t2: Tensor[dtype],
-    inout grad: Tensor[dtype],
+    mut grad: Tensor[dtype],
 ):
-    """
-    Backward pass for binary operators.
-    """
+    """Backward pass for binary operators."""
     var res_grad: Tensor[dtype]
 
-    @parameter
-    if op == OP.ADD:
+    comptime if op == OP.ADD:
         res_grad = ADD.backward[tensor_id, ug_shape, t1_shape, t2_shape](
             ug, t1, t2
         )
@@ -450,20 +425,19 @@ fn backward_op[
         print("[ERROR] Operator not found.")
         res_grad = Tensor[dtype](-1, -1)
 
-    fn broadcastable(op: OP) -> Bool:
+    def broadcastable(op: OP) -> Bool:
         return op == OP.ADD or op == OP.SUB or op == OP.MUL or op == OP.DIV
 
-    @parameter
-    if broadcastable(op):
+    comptime if broadcastable(op):
         accumulate_grad[
-            grad_shape = t1_shape if tensor_id == 0 else t2_shape,
-            res_grad_shape = broadcast_shapes(t1_shape, t2_shape),
+            grad_shape=t1_shape if tensor_id == 0 else t2_shape,
+            res_grad_shape=broadcast_shapes(t1_shape, t2_shape),
         ](grad, res_grad)
     else:
         accumulate_grad(grad, res_grad)
 
 
-fn backward_op[
+def backward_op[
     tensor_id: Int,
     op: OP,
     ug_shape: TensorShape,
@@ -476,15 +450,12 @@ fn backward_op[
     t1: Tensor[dtype],
     t2: Tensor[dtype],
     t3: Tensor[dtype],
-    inout grad: Tensor[dtype],
+    mut grad: Tensor[dtype],
 ):
-    """
-    Backward pass for ternary operators.
-    """
+    """Backward pass for ternary operators."""
     var res_grad: Tensor[dtype]
 
-    @parameter
-    if op == OP.CONV2D:
+    comptime if op == OP.CONV2D:
         res_grad = CONV2D.backward[
             tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
         ](ug, t1, t2, t3)
@@ -499,22 +470,20 @@ fn backward_op[
     accumulate_grad(grad, res_grad)
 
 
-fn backward_op[
+def backward_op[
     input_id: Int,
     op: OP,
     attributes: AttributeVector,
 ](
     inputs: List[Symbol],
     outputs: List[Symbol],
-    inout grad: Tensor[dtype],
-    inout parameters: Parameters,
+    mut grad: Tensor[dtype],
+    mut parameters: Parameters,
 ):
-    """
-    Backward pass for dynamic operators.
-    """
+    """Backward pass for dynamic operators."""
     var res_grad: Tensor[dtype]
 
-    if op == OP.CONCAT:
+    comptime if op == OP.CONCAT:
         res_grad = CONCAT.backward[input_id, attributes](
             inputs, outputs, parameters
         )

@@ -1,19 +1,36 @@
-from utils.numerics import min_or_neg_inf
+from std.utils.index import IndexList
+from std.utils.numerics import min_or_neg_inf
 
-from magma import Tensor, TensorShape
-from magma.autograd.attributes import AttributeVector
+from magma import Tensor, TensorShape, dtype
+from magma.autograd.attributes import Attribute, AttributeVector
 from magma.autograd.ops.conv import get_result_shape
 
 
 struct MAXPOOL2D:
     @staticmethod
-    fn result_shape(
+    def result_shape(
         input_shape: TensorShape, attributes: AttributeVector
     ) -> TensorShape:
-        var kernel_size = attributes["kernel_size"].value().to_static[2]()
-        var padding = attributes["padding"].value().to_static[2]()
-        var stride = attributes["stride"].value().to_static[2]()
-        var dilation = attributes["dilation"].value().to_static[2]()
+        var kernel_size = (
+            attributes["kernel_size"]
+            .or_else(Attribute("kernel_size", IndexList[2](2, 2)))
+            .to_static[2]()
+        )
+        var padding = (
+            attributes["padding"]
+            .or_else(Attribute("padding", IndexList[2](0, 0)))
+            .to_static[2]()
+        )
+        var stride = (
+            attributes["stride"]
+            .or_else(Attribute("stride", IndexList[2](1, 1)))
+            .to_static[2]()
+        )
+        var dilation = (
+            attributes["dilation"]
+            .or_else(Attribute("dilation", IndexList[2](1, 1)))
+            .to_static[2]()
+        )
 
         var res = get_result_shape(
             input_shape,
@@ -26,23 +43,26 @@ struct MAXPOOL2D:
         return TensorShape(input_shape[0], input_shape[1], res[0], res[1])
 
     @staticmethod
-    fn forward[
+    def forward[
         input_shape: TensorShape, attributes: AttributeVector
-    ](inout outputs: Tensor[dtype], inputs: Tensor[dtype]):
-        """
-        Returns the max value of each kernel in the input tensor.
-            inputs.shape     [batch_size, channels, iX, iY]
-            with kernel_size = (kX, kY)
-            outputs.shape    [batch_size, channels, oX, oY].
-        """
-        alias kernel_size = attributes["kernel_size"].value().to_static[2]()
-        alias padding = attributes["padding"].value().to_static[2]()
-        alias stride = attributes["stride"].value().to_static[2]()
-        alias dilation = attributes["dilation"].value().to_static[2]()
+    ](mut outputs: Tensor[dtype], inputs: Tensor[dtype]):
+        """Returns the max value of each kernel in the input tensor."""
+        comptime kernel_size = attributes["kernel_size"].or_else(
+            Attribute("kernel_size", IndexList[2](2, 2))
+        ).to_static[2]()
+        comptime padding = attributes["padding"].or_else(
+            Attribute("padding", IndexList[2](0, 0))
+        ).to_static[2]()
+        comptime stride = attributes["stride"].or_else(
+            Attribute("stride", IndexList[2](1, 1))
+        ).to_static[2]()
+        comptime dilation = attributes["dilation"].or_else(
+            Attribute("dilation", IndexList[2](1, 1))
+        ).to_static[2]()
 
-        alias inputs_strides = input_shape.strides()
-        alias output_shape = Self.result_shape(input_shape, attributes)
-        alias outputs_strides = output_shape.strides()
+        comptime inputs_strides = input_shape.strides()
+        comptime output_shape = Self.result_shape(input_shape, attributes)
+        comptime outputs_strides = output_shape.strides()
 
         for batch in range(input_shape[0]):
             for in_ch in range(input_shape[1]):
@@ -85,21 +105,27 @@ struct MAXPOOL2D:
                         outputs[out_idx] = max_val
 
     @staticmethod
-    fn backward[
-        ug_shape: TensorShape, input_shape: TensorShape, attributes: AttributeVector
+    def backward[
+        ug_shape: TensorShape,
+        input_shape: TensorShape,
+        attributes: AttributeVector,
     ](ug: Tensor[dtype], inputs: Tensor[dtype]) -> Tensor[dtype]:
-        """
-        Backward operation of MAXPOOL2D.
+        """Backward operation of MAXPOOL2D."""
+        comptime kernel_size = attributes["kernel_size"].or_else(
+            Attribute("kernel_size", IndexList[2](2, 2))
+        ).to_static[2]()
+        comptime padding = attributes["padding"].or_else(
+            Attribute("padding", IndexList[2](0, 0))
+        ).to_static[2]()
+        comptime stride = attributes["stride"].or_else(
+            Attribute("stride", IndexList[2](1, 1))
+        ).to_static[2]()
+        comptime dilation = attributes["dilation"].or_else(
+            Attribute("dilation", IndexList[2](1, 1))
+        ).to_static[2]()
 
-        Upper gradient of shape: [batch_size, channels, uX, uY]
-        """
-        alias kernel_size = attributes["kernel_size"].value().to_static[2]()
-        alias padding = attributes["padding"].value().to_static[2]()
-        alias stride = attributes["stride"].value().to_static[2]()
-        alias dilation = attributes["dilation"].value().to_static[2]()
-
-        alias ug_strides = ug_shape.strides()
-        alias inputs_strides = input_shape.strides()
+        comptime ug_strides = ug_shape.strides()
+        comptime inputs_strides = input_shape.strides()
 
         var res = Tensor[dtype](input_shape)
 
@@ -145,4 +171,4 @@ struct MAXPOOL2D:
 
                         res[max_idx] += ug[ug_idx]
 
-        return res
+        return res^
