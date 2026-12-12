@@ -189,6 +189,9 @@ tests/
 ### Ecosystem & Tooling
 - [x] Cross-platform Pixi workspace (`linux-64`, `osx-arm64`) and GitHub Actions CI
 - [x] Pure-Mojo unit test suite and automated PyTorch/NumPy numerical parity tests
+- [ ] Parallel test runner (`scripts/run_tests.mojo`) with configurable worker concurrency (`-j` / `--single-threaded`) and aggregated suite summaries
+- [ ] Comprehensive Google-style docstrings across all public structs, traits, functions, and methods (`Parameters`, `Args`, `Returns`, `Raises`, `Examples`, and LaTeX math)
+- [ ] Auto-generated API reference documentation site built from source docstrings (e.g., Astro Starlight or Docusaurus)
 - [ ] Expanded ONNX import/export operator coverage for normalization and attention graphs
 - [ ] Reproducible microbenchmark suite for GEMM, Conv2D, and end-to-end training throughput
 
