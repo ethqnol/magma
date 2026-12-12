@@ -257,22 +257,21 @@ struct EXP:
     def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of exp."""
-        var res_grad = Tensor[dtype](ug_shape)
-        var res_ptr = res_grad.data()
+        var grad_ptr = grad.data()
         var t1_ptr = t1.data()
         var ug_ptr = ug.data()
 
-        def vec_exp_bw[w: Int](i: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
-            res_ptr.unsafe_store(
+        def vec_exp_bw[w: Int](i: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+            grad_ptr.unsafe_store(
                 i,
-                exp(t1_ptr.unsafe_load[width=w](i))
+                grad_ptr.unsafe_load[width=w](i)
+                + exp(t1_ptr.unsafe_load[width=w](i))
                 * ug_ptr.unsafe_load[width=w](i),
             )
 
         vectorize[nelts](ug_shape.num_elements(), vec_exp_bw)
-        return res_grad^
 
 
 struct LOG:
@@ -291,11 +290,21 @@ struct LOG:
     def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of log."""
-        var res_grad = Tensor[dtype](ug_shape)
-        elwise_op[ug_shape, t1_shape, div](res_grad, ug, t1)
-        return res_grad^
+        var grad_ptr = grad.data()
+        var t1_ptr = t1.data()
+        var ug_ptr = ug.data()
+
+        def vec_log_bw[w: Int](i: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+            grad_ptr.unsafe_store(
+                i,
+                grad_ptr.unsafe_load[width=w](i)
+                + ug_ptr.unsafe_load[width=w](i)
+                / t1_ptr.unsafe_load[width=w](i),
+            )
+
+        vectorize[nelts](ug_shape.num_elements(), vec_log_bw)
 
 
 struct POW:
@@ -390,21 +399,19 @@ struct SUM:
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape, attributes: AttributeVector
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of sum."""
-        return Self.backward[ug_shape, t_shape](ug, t)
+        Self.backward[ug_shape, t_shape](ug, t, grad)
 
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of sum."""
-        var res_grad = Tensor[dtype](t_shape)
-        fill(res_grad, 1.0)
-
-        accumulate_op[t_shape, ug_shape, mul](res_grad, ug)
-
-        return res_grad^
+        comptime if ug_shape == TensorShape(1):
+            accumulate_op[add](grad, ug[0])
+        else:
+            accumulate_op[t_shape, ug_shape, add](grad, ug)
 
 
 struct MEAN:
@@ -431,44 +438,59 @@ struct MEAN:
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape, attributes: AttributeVector
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of mean."""
         comptime axis = attributes["axis"]
         comptime if axis:
-            return Self.backward[ug_shape, t_shape](
-                ug, t, axis.value().to_int()
-            )
+            Self.backward[ug_shape, t_shape](ug, t, axis.value().to_int(), grad)
         else:
-            return Self.backward[ug_shape, t_shape](ug, t)
+            Self.backward[ug_shape, t_shape](ug, t, grad)
 
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of mean."""
-        var res_grad = Tensor[dtype](t_shape)
-
-        var grad = Scalar[dtype](1.0 / Float64(t_shape.num_elements()))
-        grad = grad * ug[0]
-        var res_ptr = res_grad.data()
-
-        def v_mean_d[w: Int](i: Int) {imm res_ptr, imm grad}:
-            res_ptr.unsafe_store(i, SIMD[dtype, w](grad))
-
-        vectorize[nelts](t_shape.num_elements(), v_mean_d)
-
-        return res_grad^
+        var grad_val = (
+            Scalar[dtype](1.0 / Float64(t_shape.num_elements())) * ug[0]
+        )
+        accumulate_op[add](grad, grad_val)
 
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape
-    ](ug: Tensor[dtype], t: Tensor[dtype], axis: Int) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], axis: Int, mut grad: Tensor[dtype]):
         """Backward operation of mean."""
-        var res_grad = Tensor[dtype](t_shape)
-        var grad = Scalar[dtype](1.0 / Float64(t_shape[axis]))
-        fill(res_grad, grad)
-        accumulate_op[t_shape, ug_shape, mul](res_grad, ug)
-        return res_grad^
+        var scale = Scalar[dtype](1.0 / Float64(t_shape[axis]))
+        comptime if t_shape == ug_shape:
+            var grad_ptr = grad.data()
+            var ug_ptr = ug.data()
+
+            def v_mean_eq[w: Int](i: Int) {imm grad_ptr, imm ug_ptr, imm scale}:
+                grad_ptr.unsafe_store(
+                    i,
+                    grad_ptr.unsafe_load[width=w](i)
+                    + ug_ptr.unsafe_load[width=w](i) * scale,
+                )
+
+            vectorize[nelts](t_shape.num_elements(), v_mean_eq)
+        else:
+            comptime size = t_shape.rank()
+            comptime strides = broadcast_calculate_strides[
+                size, ug_shape, t_shape
+            ]()
+            var grad_ptr = grad.data()
+            var ug_ptr = ug.data()
+
+            def v_mean_bw[w: Int](i: Int) {imm grad_ptr, imm ug_ptr, imm scale}:
+                var index = get_real_index[size, strides, t_shape](i)
+                grad_ptr.unsafe_store(
+                    i,
+                    grad_ptr.unsafe_load[width=w](i)
+                    + ug_ptr.unsafe_load[width=w](index) * scale,
+                )
+
+            vectorize[1](t_shape.num_elements(), v_mean_bw)
 
 
 struct MAX:
@@ -495,64 +517,58 @@ struct MAX:
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape, attributes: AttributeVector
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of max."""
         comptime axis = attributes["axis"]
         comptime if axis:
-            return Self.backward[ug_shape, t_shape](
-                ug, t, axis.value().to_int()
-            )
+            Self.backward[ug_shape, t_shape](ug, t, axis.value().to_int(), grad)
         else:
-            return Self.backward[ug_shape, t_shape](ug, t)
+            Self.backward[ug_shape, t_shape](ug, t, grad)
 
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of max."""
-        var res_grad = Tensor[dtype](t_shape)
-
         var max_res = tmax(t)
         var sum_eq: Scalar[dtype] = 0
         for i in range(t.num_elements()):
             if t[i] == max_res:
                 sum_eq += 1
 
-        var factor = 1 / sum_eq
-        for i in range(res_grad.num_elements()):
+        var contrib = (1 / sum_eq) * ug[0]
+        for i in range(grad.num_elements()):
             if t[i] == max_res:
-                res_grad[i] = factor * ug[0]
-
-        return res_grad^
+                grad[i] += contrib
 
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape
-    ](ug: Tensor[dtype], t: Tensor[dtype], axis: Int) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], axis: Int, mut grad: Tensor[dtype]):
         """Backward operation of max."""
-        var res_grad = Tensor[dtype](t_shape)
-        var max_res = Tensor[dtype](ug_shape)
         comptime strides = t_shape.strides()
+        var ug_elems = ug_shape.num_elements()
 
-        tmax(max_res, t, axis)
-
-        for i in range(max_res.num_elements()):
+        for i in range(ug_elems):
             var index_base = (i % strides[axis]) + (i // strides[axis]) * (
                 strides[axis] * t.dim(axis)
             )
+            var max_val = t[index_base]
+            for j in range(1, t.dim(axis)):
+                var val = t[index_base + j * strides[axis]]
+                if val > max_val:
+                    max_val = val
 
             var count_1s: Scalar[dtype] = 0
             for j in range(t.dim(axis)):
                 var index = index_base + j * strides[axis]
-                if t[index] == max_res[i]:
+                if t[index] == max_val:
                     count_1s += 1
-            var factor = 1 / count_1s
+            var factor = (1 / count_1s) * ug[i]
             for j in range(t.dim(axis)):
                 var index = index_base + j * strides[axis]
-                if t[index] == max_res[i]:
-                    res_grad[index] = factor * ug[i]
-
-        return res_grad^
+                if t[index] == max_val:
+                    grad[index] += factor
 
 
 struct TRANSPOSE:
@@ -598,9 +614,8 @@ struct TRANSPOSE:
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape, attributes: AttributeVector
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of transpose."""
-        var res_grad = Tensor[dtype](t_shape)
         comptime axes = attributes["axes"]
 
         comptime if axes:
@@ -616,7 +631,7 @@ struct TRANSPOSE:
                 return TensorShape(rank=rank, shape=axes_shape_inv)
 
             comptime axes_shape_inv = create_inverse_axes()
-            transpose(res_grad, ug, axes_shape_inv)
+            transpose[accumulate=True](grad, ug, axes_shape_inv)
         else:
 
             def create_transpose_axes() -> TensorShape:
@@ -627,9 +642,7 @@ struct TRANSPOSE:
                 return TensorShape(rank=rank, shape=axes)
 
             comptime axes_shape_inv = create_transpose_axes()
-            transpose(res_grad, ug, axes_shape_inv)
-
-        return res_grad^
+            transpose[accumulate=True](grad, ug, axes_shape_inv)
 
 
 struct FLATTEN:
@@ -647,13 +660,9 @@ struct FLATTEN:
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of flatten."""
-        var res_grad = Tensor[dtype](t_shape)
-        unsafe_memcpy(
-            dest=res_grad.data(), src=ug.data(), count=ug_shape.num_elements()
-        )
-        return res_grad^
+        accumulate_op[add](grad, ug)
 
 
 struct RESHAPE:
@@ -676,13 +685,9 @@ struct RESHAPE:
     @staticmethod
     def backward[
         ug_shape: TensorShape, t_shape: TensorShape
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of reshape."""
-        var res_grad = Tensor[dtype](t_shape)
-        unsafe_memcpy(
-            dest=res_grad.data(), src=ug.data(), count=ug_shape.num_elements()
-        )
-        return res_grad^
+        accumulate_op[add](grad, ug)
 
 
 struct FMA:
@@ -734,15 +739,40 @@ struct FMA:
         t1: Tensor[dtype],
         t2: Tensor[dtype],
         t3: Tensor[dtype],
-    ) -> Tensor[dtype]:
+        mut grad: Tensor[dtype],
+    ):
         """Backward operation of fma."""
         comptime if tensor_id == 0:
-            var res_grad = Tensor[dtype](ug_shape)
-            elwise_op[ug_shape, t2_shape, mul](res_grad, ug, t2)
-            return res_grad^
+            var grad_ptr = grad.data()
+            var ug_ptr = ug.data()
+            var t2_ptr = t2.data()
+
+            def vec_fma_bw0[
+                w: Int
+            ](i: Int) {imm grad_ptr, imm ug_ptr, imm t2_ptr}:
+                grad_ptr.unsafe_store(
+                    i,
+                    grad_ptr.unsafe_load[width=w](i)
+                    + ug_ptr.unsafe_load[width=w](i)
+                    * t2_ptr.unsafe_load[width=w](i),
+                )
+
+            vectorize[nelts](ug_shape.num_elements(), vec_fma_bw0)
         elif tensor_id == 1:
-            var res_grad = Tensor[dtype](ug_shape)
-            elwise_op[ug_shape, t1_shape, mul](res_grad, ug, t1)
-            return res_grad^
+            var grad_ptr = grad.data()
+            var ug_ptr = ug.data()
+            var t1_ptr = t1.data()
+
+            def vec_fma_bw1[
+                w: Int
+            ](i: Int) {imm grad_ptr, imm ug_ptr, imm t1_ptr}:
+                grad_ptr.unsafe_store(
+                    i,
+                    grad_ptr.unsafe_load[width=w](i)
+                    + ug_ptr.unsafe_load[width=w](i)
+                    * t1_ptr.unsafe_load[width=w](i),
+                )
+
+            vectorize[nelts](ug_shape.num_elements(), vec_fma_bw1)
         else:
-            return ug.copy()
+            accumulate_op[add](grad, ug)

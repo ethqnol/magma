@@ -259,15 +259,18 @@ def check_conv_backward[
         Attribute("dilation", dilation),
     )
 
-    var grad1 = CONV2D.backward[
+    var grad1 = Tensor[dtype](input_shape)
+    var grad2 = Tensor[dtype](kernel_shape)
+    var grad3 = Tensor[dtype](bias_shape)
+    CONV2D.backward[
         0, ug_shape, input_shape, kernel_shape, bias_shape, attributes
-    ](ug, inputs, kernel, bias)
-    var grad2 = CONV2D.backward[
+    ](ug, inputs, kernel, bias, grad1)
+    CONV2D.backward[
         1, ug_shape, input_shape, kernel_shape, bias_shape, attributes
-    ](ug, inputs, kernel, bias)
-    var grad3 = CONV2D.backward[
+    ](ug, inputs, kernel, bias, grad2)
+    CONV2D.backward[
         2, ug_shape, input_shape, kernel_shape, bias_shape, attributes
-    ](ug, inputs, kernel, bias)
+    ](ug, inputs, kernel, bias, grad3)
 
     var torch_out = torch_conv2d(
         inputs,

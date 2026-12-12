@@ -6,7 +6,8 @@ from max.algorithm import parallelize
 
 from magma import Tensor, TensorShape, dtype, nelts
 from magma.autograd.attributes import Attribute, AttributeVector
-from magma.utils.tensorutils import elwise_transform
+from magma.utils.math_util import add
+from magma.utils.tensorutils import accumulate_op, elwise_transform
 
 
 struct SIGMOID:
@@ -44,25 +45,23 @@ struct SIGMOID:
     def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of sigmoid."""
-        var res_grad = Tensor[dtype](ug_shape)
-        var res_ptr = res_grad.data()
+        var grad_ptr = grad.data()
         var t1_ptr = t1.data()
         var ug_ptr = ug.data()
 
         def vec_sigmoid_bw[
             w: Int
-        ](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
-            res_ptr.unsafe_store(
+        ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+            grad_ptr.unsafe_store(
                 idx,
-                Self.sigmoid_bw(t1_ptr.unsafe_load[width=w](idx))
+                grad_ptr.unsafe_load[width=w](idx)
+                + Self.sigmoid_bw(t1_ptr.unsafe_load[width=w](idx))
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
         vectorize[nelts](ug_shape.num_elements(), vec_sigmoid_bw)
-
-        return res_grad^
 
 
 struct RELU:
@@ -99,23 +98,23 @@ struct RELU:
     def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of relu."""
-        var res_grad = Tensor[dtype](ug_shape)
-        var res_ptr = res_grad.data()
+        var grad_ptr = grad.data()
         var t1_ptr = t1.data()
         var ug_ptr = ug.data()
 
-        def vec_relu_bw[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
-            res_ptr.unsafe_store(
+        def vec_relu_bw[
+            w: Int
+        ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+            grad_ptr.unsafe_store(
                 idx,
-                Self.relu_bw(t1_ptr.unsafe_load[width=w](idx))
+                grad_ptr.unsafe_load[width=w](idx)
+                + Self.relu_bw(t1_ptr.unsafe_load[width=w](idx))
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
         vectorize[nelts](ug_shape.num_elements(), vec_relu_bw)
-
-        return res_grad^
 
 
 struct LEAKYRELU:
@@ -151,7 +150,7 @@ struct LEAKYRELU:
         ug_shape: TensorShape,
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of leaky_relu."""
 
         @always_inline
@@ -168,23 +167,21 @@ struct LEAKYRELU:
                 SIMD[type, simd_width](negative_slope),
             )
 
-        var res_grad = Tensor[dtype](ug_shape)
-        var res_ptr = res_grad.data()
+        var grad_ptr = grad.data()
         var t1_ptr = t1.data()
         var ug_ptr = ug.data()
 
         def vec_leaky_relu_bw[
             w: Int
-        ](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
-            res_ptr.unsafe_store(
+        ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+            grad_ptr.unsafe_store(
                 idx,
-                leaky_relu_bw(t1_ptr.unsafe_load[width=w](idx))
+                grad_ptr.unsafe_load[width=w](idx)
+                + leaky_relu_bw(t1_ptr.unsafe_load[width=w](idx))
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
         vectorize[nelts](ug_shape.num_elements(), vec_leaky_relu_bw)
-
-        return res_grad^
 
 
 struct TANH:
@@ -222,23 +219,23 @@ struct TANH:
     def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of tanh."""
-        var res_grad = Tensor[dtype](ug_shape)
-        var res_ptr = res_grad.data()
+        var grad_ptr = grad.data()
         var t1_ptr = t1.data()
         var ug_ptr = ug.data()
 
-        def vec_tanh_bw[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm ug_ptr}:
-            res_ptr.unsafe_store(
+        def vec_tanh_bw[
+            w: Int
+        ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+            grad_ptr.unsafe_store(
                 idx,
-                Self.tanh_bw(t1_ptr.unsafe_load[width=w](idx))
+                grad_ptr.unsafe_load[width=w](idx)
+                + Self.tanh_bw(t1_ptr.unsafe_load[width=w](idx))
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
         vectorize[nelts](ug_shape.num_elements(), vec_tanh_bw)
-
-        return res_grad^
 
 
 struct CLIP:
@@ -283,7 +280,7 @@ struct CLIP:
         ug_shape: TensorShape,
         t_shape: TensorShape,
         attributes: AttributeVector = AttributeVector(),
-    ](ug: Tensor[dtype], t: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
         """Backward operation of clip."""
         comptime min_attr = attributes["min"]
         comptime max_attr = attributes["max"]
@@ -300,8 +297,7 @@ struct CLIP:
         else:
             max_val = max_finite[dtype]()
 
-        var res_grad = Tensor[dtype](t_shape)
-        var res_ptr = res_grad.data()
+        var grad_ptr = grad.data()
         var t_ptr = t.data()
         var ug_ptr = ug.data()
 
@@ -310,19 +306,18 @@ struct CLIP:
         ](
             i: Int,
         ) {
-            imm res_ptr, imm t_ptr, imm ug_ptr, imm min_val, imm max_val
+            imm grad_ptr, imm t_ptr, imm ug_ptr, imm min_val, imm max_val
         }:
             var val = t_ptr.unsafe_load[width=w](i)
-            res_ptr.unsafe_store(
+            var cur = grad_ptr.unsafe_load[width=w](i)
+            grad_ptr.unsafe_store(
                 i,
                 (val.ge(min_val) & val.le(max_val)).select(
-                    ug_ptr.unsafe_load[width=w](i), SIMD[dtype, w](0)
+                    cur + ug_ptr.unsafe_load[width=w](i), cur
                 ),
             )
 
         vectorize[nelts](t_shape.num_elements(), vec_clip_bw)
-
-        return res_grad^
 
 
 struct SQUEEZE:
@@ -354,12 +349,8 @@ struct SQUEEZE:
     def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
-        var res_grad = Tensor[dtype](t1_shape)
-        unsafe_memcpy(
-            dest=res_grad.data(), src=ug.data(), count=ug.num_elements()
-        )
-        return res_grad^
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+        accumulate_op[add](grad, ug)
 
 
 struct UNSQUEEZE:
@@ -394,12 +385,8 @@ struct UNSQUEEZE:
     def backward[
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
-        var res_grad = Tensor[dtype](t1_shape)
-        unsafe_memcpy(
-            dest=res_grad.data(), src=ug.data(), count=ug.num_elements()
-        )
-        return res_grad^
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+        accumulate_op[add](grad, ug)
 
 
 struct SLICE:
@@ -536,13 +523,14 @@ struct SLICE:
                     comptime if steps[last_pos] == 1:
                         res_ptr.unsafe_store(
                             idx_original_temp,
-                            t1_ptr.unsafe_load[width=w](idx_temp + k),
+                            res_ptr.unsafe_load[width=w](idx_original_temp)
+                            + t1_ptr.unsafe_load[width=w](idx_temp + k),
                         )
                     else:
-                        res_ptr.unsafe_offset(
-                            idx_original_temp
-                        ).unsafe_strided_store[width=w](
-                            t1_ptr.unsafe_load[width=w](idx_temp + k),
+                        var dst = res_ptr.unsafe_offset(idx_original_temp)
+                        dst.unsafe_strided_store[width=w](
+                            dst.unsafe_strided_load[width=w](stride)
+                            + t1_ptr.unsafe_load[width=w](idx_temp + k),
                             stride,
                         )
 
@@ -683,7 +671,7 @@ struct SLICE:
         ug_shape: TensorShape,
         t1_shape: TensorShape,
         attributes: AttributeVector = AttributeVector(),
-    ](ug: Tensor[dtype], t1: Tensor[dtype]) -> Tensor[dtype]:
+    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
         comptime axes = Self._extract_axes[t1_shape, attributes]()
         comptime starts = Self.reorder_positions[0](
             attributes["starts"]
@@ -701,10 +689,6 @@ struct SLICE:
         )
         comptime steps = Self._extract_steps[t1_shape, attributes](axes)
 
-        var res_grad = Tensor[dtype](t1_shape)
-
         Self.slice_kernel[ug_shape, t1_shape, steps, starts, ends, True](
-            res_grad, ug
+            grad, ug
         )
-
-        return res_grad^

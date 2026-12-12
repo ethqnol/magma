@@ -649,7 +649,9 @@ def transpose(t: Tensor[dtype], axes: TensorShape) -> Tensor[dtype]:
 
 
 @always_inline
-def transpose(mut res: Tensor[dtype], t: Tensor[dtype], axes: TensorShape):
+def transpose[
+    accumulate: Bool = False
+](mut res: Tensor[dtype], t: Tensor[dtype], axes: TensorShape):
     """Create a new transposed tensor of the given tensor t."""
     var original_strides = t.strides()
     var transposed_strides = res.strides()
@@ -701,10 +703,18 @@ def transpose(mut res: Tensor[dtype], t: Tensor[dtype], axes: TensorShape):
                 var index = linear_index // stride % t_shape[axes[k]]
                 new_index += index * transposed_strides[k]
 
-            res_ptr.unsafe_offset(new_index).unsafe_strided_store[width=w](
-                t_ptr.unsafe_load[width=w](original_index),
-                out_stride,
-            )
+            comptime if accumulate:
+                var dst_ptr = res_ptr.unsafe_offset(new_index)
+                var cur = dst_ptr.unsafe_strided_load[width=w](out_stride)
+                dst_ptr.unsafe_strided_store[width=w](
+                    cur + t_ptr.unsafe_load[width=w](original_index),
+                    out_stride,
+                )
+            else:
+                res_ptr.unsafe_offset(new_index).unsafe_strided_store[width=w](
+                    t_ptr.unsafe_load[width=w](original_index),
+                    out_stride,
+                )
 
         vectorize[nelts](last_dim, v_transpose)
 

@@ -1,6 +1,8 @@
+from std.algorithm.functional import vectorize
 from std.memory import unsafe_memcpy
 
-from magma import Symbol, Tensor, TensorShape, dtype
+from magma import Symbol, Tensor, TensorShape, dtype, nelts
+from magma.autograd.attributes import Attribute, AttributeVector
 from magma.nn.model import Parameters
 
 from ..attributes import Attribute, AttributeVector
@@ -61,8 +63,9 @@ struct CONCAT:
     ](
         inputs: List[Symbol],
         outputs: List[Symbol],
+        mut grad: Tensor[dtype],
         mut parameters: Parameters,
-    ) -> Tensor[dtype]:
+    ):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
         var n_chunks = Self.calc_chunks(inputs[0].shape, dim)
 
@@ -72,19 +75,22 @@ struct CONCAT:
             chunks.append(inputs[i].shape.num_elements() // n_chunks)
             chunk_offsets.append(chunk_offsets[i] + chunks[i])
 
-        var res_grad = Tensor[dtype](inputs[input_id].shape)
+        var grad_ptr = grad.data()
+        var out_ptr = parameters.grads[outputs[0]].data()
+        var chunk_len = chunks[input_id]
+        var total_chunk = chunk_offsets[len(inputs)]
+        var in_offset = chunk_offsets[input_id]
         for i in range(n_chunks):
-            unsafe_memcpy(
-                dest=res_grad.data().unsafe_offset(i * chunks[input_id]),
-                src=parameters.grads[outputs[0]]
-                .data()
-                .unsafe_offset(
-                    i * chunk_offsets[len(inputs)] + chunk_offsets[input_id]
-                ),
-                count=chunks[input_id],
-            )
+            var dst = grad_ptr.unsafe_offset(i * chunk_len)
+            var src = out_ptr.unsafe_offset(i * total_chunk + in_offset)
 
-        return res_grad^
+            def vec_add[w: Int](k: Int) {imm dst, imm src}:
+                dst.unsafe_store(
+                    k,
+                    dst.unsafe_load[width=w](k) + src.unsafe_load[width=w](k),
+                )
+
+            vectorize[nelts](chunk_len, vec_add)
 
 
 struct SPLIT:
@@ -145,8 +151,9 @@ struct SPLIT:
     ](
         inputs: List[Symbol],
         outputs: List[Symbol],
+        mut grad: Tensor[dtype],
         mut parameters: Parameters,
-    ) -> Tensor[dtype]:
+    ):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
         var n_chunks = Self.calc_chunks(inputs[0].shape, dim)
 
@@ -156,18 +163,25 @@ struct SPLIT:
             chunks.append(outputs[i].shape.num_elements() // n_chunks)
             chunk_offsets.append(chunk_offsets[i] + chunks[i])
 
-        var res_grad = Tensor[dtype](inputs[input_id].shape)
+        var grad_ptr = grad.data()
+        var total_chunk = chunk_offsets[len(outputs)]
 
         for i in range(n_chunks):
             for j in range(len(outputs)):
-                unsafe_memcpy(
-                    dest=res_grad.data().unsafe_offset(
-                        i * chunk_offsets[len(outputs)] + chunk_offsets[j]
-                    ),
-                    src=parameters.grads[outputs[j]]
+                var dst = grad_ptr.unsafe_offset(
+                    i * total_chunk + chunk_offsets[j]
+                )
+                var src = (
+                    parameters.grads.imm_ptr(outputs[j])[]
                     .data()
-                    .unsafe_offset(i * chunks[j]),
-                    count=chunks[j],
+                    .unsafe_offset(i * chunks[j])
                 )
 
-        return res_grad^
+                def vec_add[w: Int](k: Int) {imm dst, imm src}:
+                    dst.unsafe_store(
+                        k,
+                        dst.unsafe_load[width=w](k)
+                        + src.unsafe_load[width=w](k),
+                    )
+
+                vectorize[nelts](chunks[j], vec_add)

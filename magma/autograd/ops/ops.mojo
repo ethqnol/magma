@@ -338,47 +338,42 @@ def backward_op[
     attributes: AttributeVector,
 ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
     """Backward pass for unary operators."""
-    var res_grad: Tensor[dtype]
-
     comptime if op == OP.EXP:
-        res_grad = EXP.backward[ug_shape, t1_shape](ug, t1)
+        EXP.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.LOG:
-        res_grad = LOG.backward[ug_shape, t1_shape](ug, t1)
+        LOG.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.SUM:
-        res_grad = SUM.backward[ug_shape, t1_shape, attributes](ug, t1)
+        SUM.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.MEAN:
-        res_grad = MEAN.backward[ug_shape, t1_shape, attributes](ug, t1)
+        MEAN.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.MAX:
-        res_grad = MAX.backward[ug_shape, t1_shape, attributes](ug, t1)
+        MAX.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.FLATTEN:
-        res_grad = FLATTEN.backward[ug_shape, t1_shape](ug, t1)
+        FLATTEN.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.RESHAPE:
-        res_grad = RESHAPE.backward[ug_shape, t1_shape](ug, t1)
+        RESHAPE.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.SIGMOID:
-        res_grad = SIGMOID.backward[ug_shape, t1_shape](ug, t1)
+        SIGMOID.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.RELU:
-        res_grad = RELU.backward[ug_shape, t1_shape](ug, t1)
+        RELU.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.LEAKYRELU:
-        res_grad = LEAKYRELU.backward[ug_shape, t1_shape, attributes](ug, t1)
+        LEAKYRELU.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.TANH:
-        res_grad = TANH.backward[ug_shape, t1_shape](ug, t1)
+        TANH.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.TRANSPOSE:
-        res_grad = TRANSPOSE.backward[ug_shape, t1_shape, attributes](ug, t1)
+        TRANSPOSE.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.MAXPOOL2D:
-        res_grad = MAXPOOL2D.backward[ug_shape, t1_shape, attributes](ug, t1)
+        MAXPOOL2D.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.CLIP:
-        res_grad = CLIP.backward[ug_shape, t1_shape, attributes](ug, t1)
+        CLIP.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.SQUEEZE:
-        res_grad = SQUEEZE.backward[ug_shape, t1_shape](ug, t1)
+        SQUEEZE.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.UNSQUEEZE:
-        res_grad = UNSQUEEZE.backward[ug_shape, t1_shape](ug, t1)
+        UNSQUEEZE.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.SLICE:
-        res_grad = SLICE.backward[ug_shape, t1_shape, attributes](ug, t1)
+        SLICE.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     else:
         print("[ERROR] Operator not found.")
-        res_grad = Tensor[dtype](-1)
-
-    accumulate_grad(grad, res_grad)
 
 
 def backward_op[
@@ -453,21 +448,16 @@ def backward_op[
     mut grad: Tensor[dtype],
 ):
     """Backward pass for ternary operators."""
-    var res_grad: Tensor[dtype]
-
     comptime if op == OP.CONV2D:
-        res_grad = CONV2D.backward[
+        CONV2D.backward[
             tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
-        ](ug, t1, t2, t3)
+        ](ug, t1, t2, t3, grad)
     elif op == OP.FMA:
-        res_grad = FMA.backward[
-            tensor_id, ug_shape, t1_shape, t2_shape, t3_shape
-        ](ug, t1, t2, t3)
+        FMA.backward[tensor_id, ug_shape, t1_shape, t2_shape, t3_shape](
+            ug, t1, t2, t3, grad
+        )
     else:
         print("[ERROR] Operator not found.")
-        res_grad = Tensor[dtype](-1, -1)
-
-    accumulate_grad(grad, res_grad)
 
 
 def backward_op[
@@ -481,18 +471,9 @@ def backward_op[
     mut parameters: Parameters,
 ):
     """Backward pass for dynamic operators."""
-    var res_grad: Tensor[dtype]
-
     comptime if op == OP.CONCAT:
-        res_grad = CONCAT.backward[input_id, attributes](
-            inputs, outputs, parameters
-        )
+        CONCAT.backward[input_id, attributes](inputs, outputs, grad, parameters)
     elif op == OP.SPLIT:
-        res_grad = SPLIT.backward[input_id, attributes](
-            inputs, outputs, parameters
-        )
+        SPLIT.backward[input_id, attributes](inputs, outputs, grad, parameters)
     else:
         print("[ERROR] Operator not found.")
-        res_grad = Tensor[dtype](-1, -1)
-
-    accumulate_grad(grad, res_grad)
