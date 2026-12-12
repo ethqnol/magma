@@ -8,7 +8,11 @@ from std.utils.numerics import isinf
 
 from magma import Tensor, TensorShape, dtype, nelts
 from magma.autograd.attributes import Attribute, AttributeVector
-from magma.autograd.ops.matmul import dot, dot_transpose_t1, dot_transpose_t2
+from magma.autograd.ops.matmul import (
+    batched_dot,
+    batched_dot_backward,
+    matmul_result_shape,
+)
 from magma.nn.tensor import MAX_RANK
 from magma.utils.math_util import add, div, mul, sub
 from magma.utils.tensorutils import (
@@ -376,7 +380,7 @@ struct DOT:
     def result_shape(
         t1_shape: TensorShape, t2_shape: TensorShape
     ) -> TensorShape:
-        return TensorShape(t1_shape[0], t2_shape[1])
+        return matmul_result_shape(t1_shape, t2_shape)
 
     @staticmethod
     def forward[
@@ -384,7 +388,7 @@ struct DOT:
         t2_shape: TensorShape,
     ](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
         """Forward pass of the dot operation."""
-        dot[t1_shape, t2_shape](res, t1, t2)
+        batched_dot[t1_shape, t2_shape](res, t1, t2)
 
     @staticmethod
     def backward[
@@ -399,10 +403,9 @@ struct DOT:
         mut grad: Tensor[dtype],
     ):
         """Backward operation of dot product."""
-        comptime if tensor_id == 0:
-            dot_transpose_t2[ug_shape, t2_shape, accumulate=True](grad, ug, t2)
-        else:
-            dot_transpose_t1[t1_shape, ug_shape, accumulate=True](grad, t1, ug)
+        batched_dot_backward[tensor_id, ug_shape, t1_shape, t2_shape](
+            ug, t1, t2, grad
+        )
 
 
 struct EXP:

@@ -1,9 +1,17 @@
 from std.algorithm.functional import vectorize
+from std.math import max
 from std.memory import unsafe_memset_zero, unsafe_stack_allocation
 from std.sys.info import simd_width_of
+from std.utils.index import IndexList
 from max.algorithm import parallelize
 
 from magma import Tensor, TensorShape, dtype
+from magma.nn.tensor import MAX_RANK
+from magma.utils.tensorutils import (
+    broadcast_calculate_strides,
+    broadcast_shapes,
+    get_real_index,
+)
 
 
 @always_inline
@@ -232,3 +240,185 @@ def dot_transpose_t1[
         accumulate=accumulate,
         parallel=True,
     ](C.data(), A.data(), B.data())
+
+
+@always_inline
+def batch_prefix(shape: TensorShape) -> TensorShape:
+    """Return the leading batch dimensions of shape (rank 0 if rank <= 2)."""
+    var b_rank = max(0, shape.rank() - 2)
+    if b_rank == 0:
+        return TensorShape()
+    var dims = IndexList[MAX_RANK](-1)
+    for i in range(b_rank):
+        dims[i] = shape[i]
+    return TensorShape(rank=b_rank, shape=dims)
+
+
+@always_inline
+def matmul_result_shape(
+    t1_shape: TensorShape, t2_shape: TensorShape
+) -> TensorShape:
+    """Compute output shape for 2D or N-D batched matmul with broadcast."""
+    if t1_shape.rank() == 2 and t2_shape.rank() == 2:
+        return TensorShape(t1_shape[0], t2_shape[1])
+    var b_out = broadcast_shapes(batch_prefix(t1_shape), batch_prefix(t2_shape))
+    var res_rank = b_out.rank() + 2
+    var dims = IndexList[MAX_RANK](-1)
+    for i in range(b_out.rank()):
+        dims[i] = b_out[i]
+    dims[b_out.rank()] = t1_shape[t1_shape.rank() - 2]
+    dims[b_out.rank() + 1] = t2_shape[t2_shape.rank() - 1]
+    return TensorShape(rank=res_rank, shape=dims)
+
+
+@always_inline
+def _batch_index[
+    b_rank: Int,
+    b_shape: TensorShape,
+    b_out: TensorShape,
+    strides: IndexList[b_rank],
+](b: Int) -> Int:
+    comptime if b_shape.rank() == 0:
+        return 0
+    elif b_shape == b_out:
+        return b
+    else:
+        return get_real_index[b_rank, strides, b_out](b)
+
+
+@always_inline
+def batched_dot[
+    t1_shape: TensorShape, t2_shape: TensorShape
+](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
+    """Compute 2D or N-D batched matrix multiplication with batch broadcast."""
+    comptime if t1_shape.rank() == 2 and t2_shape.rank() == 2:
+        dot[t1_shape, t2_shape](res, t1, t2)
+    else:
+        comptime b1 = batch_prefix(t1_shape)
+        comptime b2 = batch_prefix(t2_shape)
+        comptime b_out = broadcast_shapes(b1, b2)
+        comptime b_rank = b_out.rank()
+        comptime total_batches = b_out.num_elements()
+        comptime M = t1_shape[t1_shape.rank() - 2]
+        comptime K = t1_shape[t1_shape.rank() - 1]
+        comptime N = t2_shape[t2_shape.rank() - 1]
+        comptime s1 = broadcast_calculate_strides[b_rank, b1, b_out]()
+        comptime s2 = broadcast_calculate_strides[b_rank, b2, b_out]()
+
+        var res_ptr = res.data()
+        var t1_ptr = t1.data()
+        var t2_ptr = t2.data()
+
+        comptime if total_batches > 1:
+
+            def batch_fwd(b: Int) {imm res_ptr, imm t1_ptr, imm t2_ptr}:
+                var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
+                var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
+                dot_2d[M, N, K, accumulate=False, parallel=False](
+                    res_ptr.unsafe_offset(b * M * N),
+                    t1_ptr.unsafe_offset(b1_idx * M * K),
+                    t2_ptr.unsafe_offset(b2_idx * K * N),
+                )
+
+            parallelize(batch_fwd, total_batches)
+        else:
+            for b in range(total_batches):
+                var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
+                var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
+                dot_2d[M, N, K, accumulate=False, parallel=True](
+                    res_ptr.unsafe_offset(b * M * N),
+                    t1_ptr.unsafe_offset(b1_idx * M * K),
+                    t2_ptr.unsafe_offset(b2_idx * K * N),
+                )
+
+
+@always_inline
+def batched_dot_backward[
+    tensor_id: Int,
+    ug_shape: TensorShape,
+    t1_shape: TensorShape,
+    t2_shape: TensorShape,
+](
+    ug: Tensor[dtype],
+    t1: Tensor[dtype],
+    t2: Tensor[dtype],
+    mut grad: Tensor[dtype],
+):
+    """Accumulate backward gradients for 2D or N-D batched matmul."""
+    comptime if t1_shape.rank() == 2 and t2_shape.rank() == 2:
+        comptime if tensor_id == 0:
+            dot_transpose_t2[ug_shape, t2_shape, accumulate=True](grad, ug, t2)
+        else:
+            dot_transpose_t1[t1_shape, ug_shape, accumulate=True](grad, t1, ug)
+    else:
+        comptime b_out = batch_prefix(ug_shape)
+        comptime b1 = batch_prefix(t1_shape)
+        comptime b2 = batch_prefix(t2_shape)
+        comptime b_rank = b_out.rank()
+        comptime total_batches = b_out.num_elements()
+        comptime M = t1_shape[t1_shape.rank() - 2]
+        comptime K = t1_shape[t1_shape.rank() - 1]
+        comptime N = t2_shape[t2_shape.rank() - 1]
+        comptime s1 = broadcast_calculate_strides[b_rank, b1, b_out]()
+        comptime s2 = broadcast_calculate_strides[b_rank, b2, b_out]()
+
+        var grad_ptr = grad.data()
+        var ug_ptr = ug.data()
+
+        comptime if tensor_id == 0:
+            var t2_ptr = t2.data()
+            # Parallelize batch loop only when destination grad slices are disjoint.
+            comptime if b1 == b_out and total_batches > 1:
+
+                def batch_bw_lhs(
+                    b: Int,
+                ) {imm grad_ptr, imm ug_ptr, imm t2_ptr}:
+                    var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
+                    dot_2d_transpose_t2[
+                        M, K, N, accumulate=True, parallel=False
+                    ](
+                        grad_ptr.unsafe_offset(b * M * K),
+                        ug_ptr.unsafe_offset(b * M * N),
+                        t2_ptr.unsafe_offset(b2_idx * K * N),
+                    )
+
+                parallelize(batch_bw_lhs, total_batches)
+            else:
+                for b in range(total_batches):
+                    var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
+                    var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
+                    dot_2d_transpose_t2[
+                        M, K, N, accumulate=True, parallel=True
+                    ](
+                        grad_ptr.unsafe_offset(b1_idx * M * K),
+                        ug_ptr.unsafe_offset(b * M * N),
+                        t2_ptr.unsafe_offset(b2_idx * K * N),
+                    )
+        else:
+            var t1_ptr = t1.data()
+            comptime if b2 == b_out and total_batches > 1:
+
+                def batch_bw_rhs(
+                    b: Int,
+                ) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+                    var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
+                    dot_2d_transpose_t1[
+                        K, N, M, accumulate=True, parallel=False
+                    ](
+                        grad_ptr.unsafe_offset(b * K * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        ug_ptr.unsafe_offset(b * M * N),
+                    )
+
+                parallelize(batch_bw_rhs, total_batches)
+            else:
+                for b in range(total_batches):
+                    var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
+                    var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
+                    dot_2d_transpose_t1[
+                        K, N, M, accumulate=True, parallel=True
+                    ](
+                        grad_ptr.unsafe_offset(b2_idx * K * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        ug_ptr.unsafe_offset(b * M * N),
+                    )
