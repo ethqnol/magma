@@ -29,9 +29,11 @@ from .embedding import EMBEDDING
 from .loss_ops import CROSS_ENTROPY_IDX
 from .mlops import (
     CLIP,
+    GELU,
     LEAKYRELU,
     RELU,
     SIGMOID,
+    SILU,
     SLICE,
     SQUEEZE,
     TANH,
@@ -73,6 +75,8 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime CAST = OP(29, "CAST")
     comptime EMBEDDING = OP(30, "EMBEDDING")
     comptime CROSS_ENTROPY_IDX = OP(31, "CROSS_ENTROPY_IDX")
+    comptime SILU = OP(32, "SILU")
+    comptime GELU = OP(33, "GELU")
 
     var id: UInt8
     var name: Bytes[16]
@@ -153,6 +157,10 @@ def static_result_shape(
         return SLICE.result_shape(t1_shape, attributes)
     elif op == OP.CAST:
         return CAST.result_shape(t1_shape)
+    elif op == OP.SILU:
+        return SILU.result_shape(t1_shape)
+    elif op == OP.GELU:
+        return GELU.result_shape(t1_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1)
@@ -318,6 +326,20 @@ def forward_op[
         UNSQUEEZE.forward[t1_shape, attributes](res, t1)
     elif op == OP.SLICE:
         SLICE.forward[t1_shape, attributes](res, t1)
+    elif op == OP.SILU:
+        comptime if dt.is_floating_point():
+            SILU.forward[t1_shape](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.SILU requires floating-point dtype, got {dt}"
+    elif op == OP.GELU:
+        comptime if dt.is_floating_point():
+            GELU.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.GELU requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -488,6 +510,20 @@ def backward_op[
         UNSQUEEZE.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.SLICE:
         SLICE.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+    elif op == OP.SILU:
+        comptime if dt.is_floating_point():
+            SILU.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.SILU requires floating-point dtype, got {dt}"
+    elif op == OP.GELU:
+        comptime if dt.is_floating_point():
+            GELU.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.GELU requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 

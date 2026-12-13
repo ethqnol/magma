@@ -7,6 +7,7 @@ def Linear(
     mut g: Graph,
     inputs: Symbol,
     n_outputs: Int,
+    bias: Bool = True,
 ) -> Symbol:
     """A fully connected layer."""
     var in_features = inputs.shape[inputs.shape.rank() - 1]
@@ -16,11 +17,14 @@ def Linear(
         init=Param("random_uniform", -bound, bound),
         dtype=inputs.dtype,
     )
+    var res = g.op(OP.DOT, inputs, weights)
+    if not bias:
+        return res
+
     var b = g.param(
         TensorShape(n_outputs),
         init=Param("random_uniform", -bound, bound),
+        weight_decay=False,
         dtype=inputs.dtype,
     )
-
-    var res = g.op(OP.DOT, inputs, weights)
     return g.op(OP.ADD, res, b)

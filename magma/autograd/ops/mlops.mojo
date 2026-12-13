@@ -1,10 +1,17 @@
 from std.algorithm.functional import vectorize
-from std.math import exp, max, min
+from std.math import erf, exp, max, min, tanh
 from std.memory import unsafe_memcpy
 from std.utils.numerics import max_finite, min_finite
 from max.algorithm import parallelize
 
-from magma import ImmTensorView, MutTensorView, TensorShape, dtype, nelts_of
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    TensorShape,
+    accum_dtype,
+    dtype,
+    nelts_of,
+)
 from magma.autograd.attributes import Attribute, AttributeVector
 from magma.utils.math_util import add
 from magma.utils.tensorutils import accumulate_op, elwise_transform
@@ -772,3 +779,166 @@ struct SLICE:
         Self.slice_kernel[ug_shape, t1_shape, steps, starts, ends, True](
             grad, ug
         )
+
+
+struct SILU:
+    """SiLU (Swish) activation operator: `x * sigmoid(x)`."""
+
+    @staticmethod
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
+        return t1_shape
+
+    @staticmethod
+    @always_inline
+    def _sigmoid_safe[
+        type: DType, simd_width: Int
+    ](x: SIMD[type, simd_width]) -> SIMD[
+        type, simd_width
+    ] where type.is_floating_point():
+        var zero = SIMD[type, simd_width](0.0)
+        var one = SIMD[type, simd_width](1.0)
+        var e = exp(-abs(x))
+        return x.ge(zero).select(one, e) / (one + e)
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        //,
+        t1_shape: TensorShape,
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
+        """Forward pass of SiLU activation."""
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var res_ptr = res.data()
+            var t1_ptr = t1.data()
+
+            def vec_silu[w: Int](idx: Int) {imm res_ptr, imm t1_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var y = x * Self._sigmoid_safe(x)
+                res_ptr.unsafe_store(idx, y.cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](t1_shape.num_elements(), vec_silu)
+
+    @staticmethod
+    def backward[
+        dt: DType,
+        //,
+        ug_shape: TensorShape,
+        t1_shape: TensorShape,
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
+        """Backward pass of SiLU activation."""
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var grad_ptr = grad.data()
+            var t1_ptr = t1.data()
+            var ug_ptr = ug.data()
+
+            def vec_silu_bw[
+                w: Int
+            ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var g = ug_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var one = SIMD[acc_dt, w](1.0)
+                var s = Self._sigmoid_safe(x)
+                var dsilu = s * (one + x * (one - s))
+                var acc = grad_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                grad_ptr.unsafe_store(idx, (acc + g * dsilu).cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](ug_shape.num_elements(), vec_silu_bw)
+
+
+struct GELU:
+    """Gaussian Error Linear Unit operator (exact or tanh approximation)."""
+
+    @staticmethod
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
+        return t1_shape
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        //,
+        t1_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
+        """Forward pass of GELU activation."""
+        comptime approx = attributes["approximate"].or_else(
+            Attribute("approximate", "none")
+        ).to_string()
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var res_ptr = res.data()
+            var t1_ptr = t1.data()
+
+            def vec_gelu[w: Int](idx: Int) {imm res_ptr, imm t1_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var half = SIMD[acc_dt, w](0.5)
+                var one = SIMD[acc_dt, w](1.0)
+                comptime if approx == "tanh":
+                    var k = SIMD[acc_dt, w](0.7978845608028654)
+                    var c = SIMD[acc_dt, w](0.044715)
+                    var u = k * (x + c * x * x * x)
+                    var y = half * x * (one + tanh(u))
+                    res_ptr.unsafe_store(idx, y.cast[dt]())
+                else:
+                    var inv_sqrt2 = SIMD[acc_dt, w](0.7071067811865475)
+                    var y = half * x * (one + erf(x * inv_sqrt2))
+                    res_ptr.unsafe_store(idx, y.cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](t1_shape.num_elements(), vec_gelu)
+
+    @staticmethod
+    def backward[
+        dt: DType,
+        //,
+        ug_shape: TensorShape,
+        t1_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
+        """Backward pass of GELU activation."""
+        comptime approx = attributes["approximate"].or_else(
+            Attribute("approximate", "none")
+        ).to_string()
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var grad_ptr = grad.data()
+            var t1_ptr = t1.data()
+            var ug_ptr = ug.data()
+
+            def vec_gelu_bw[
+                w: Int
+            ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var g = ug_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var half = SIMD[acc_dt, w](0.5)
+                var one = SIMD[acc_dt, w](1.0)
+                var acc = grad_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                comptime if approx == "tanh":
+                    var k = SIMD[acc_dt, w](0.7978845608028654)
+                    var c = SIMD[acc_dt, w](0.044715)
+                    var u = k * (x + c * x * x * x)
+                    var t = tanh(u)
+                    var du = k * (one + SIMD[acc_dt, w](3.0) * c * x * x)
+                    var dgelu = half * (one + t) + half * x * (one - t * t) * du
+                    grad_ptr.unsafe_store(idx, (acc + g * dgelu).cast[dt]())
+                else:
+                    var inv_sqrt2 = SIMD[acc_dt, w](0.7071067811865475)
+                    var inv_sqrt2pi = SIMD[acc_dt, w](0.3989422804014327)
+                    var cdf = half * (one + erf(x * inv_sqrt2))
+                    var pdf = inv_sqrt2pi * exp(-half * x * x)
+                    var dgelu = cdf + x * pdf
+                    grad_ptr.unsafe_store(idx, (acc + g * dgelu).cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](ug_shape.num_elements(), vec_gelu_bw)
