@@ -63,8 +63,8 @@ struct CROSS_ENTROPY_IDX:
                 for c in range(C):
                     sum_exp += exp(logits[base + c].cast[acc_dt]() - row_max)
                 total_loss += (
-                    row_max + log(sum_exp) - logits[base + tgt].cast[acc_dt]()
-                )
+                    row_max - logits[base + tgt].cast[acc_dt]()
+                ) + log(sum_exp)
             res[0] = (total_loss / Scalar[acc_dt](N)).cast[F]()
 
     @staticmethod
