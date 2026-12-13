@@ -102,13 +102,12 @@ def to_tensor[dt: DType = dtype](np_array: PythonObject) raises -> Tensor[dt]:
 def copy_np_data[
     dt: DType, //
 ](tensor: MutTensorView[dt, _], np_array: PythonObject) raises:
-    """Copy data from a NumPy ndarray into an existing tensor or mutable view.
-    """
+    """Copy data from a NumPy ndarray into a tensor or mutable view."""
     comptime if dt == DType.bfloat16:
         var f32 = to_tensor[DType.float32](np_array).cast[DType.bfloat16]()
         unsafe_memcpy(
             dest=tensor.data(),
-            src=f32.data().as_imm(),
+            src=f32.data().as_imm().unsafe_bitcast[Scalar[dt]](),
             count=tensor.num_elements(),
         )
         return

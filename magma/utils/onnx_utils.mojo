@@ -2,6 +2,7 @@ from std.collections import Set
 from std.pathlib import Path
 from std.python import Python, PythonObject
 
+from magma import dtype
 from magma.autograd.attributes import Attribute, AttributeType
 from magma.autograd.graph import Graph, Node
 from magma.autograd.ops import OP
