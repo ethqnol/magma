@@ -4,7 +4,7 @@ from std.memory import unsafe_memcpy
 from std.utils.numerics import max_finite, min_finite
 from max.algorithm import parallelize
 
-from magma import Tensor, TensorShape, dtype, nelts
+from magma import ImmTensorView, MutTensorView, TensorShape, dtype, nelts_of
 from magma.autograd.attributes import Attribute, AttributeVector
 from magma.utils.math_util import add
 from magma.utils.tensorutils import accumulate_op, elwise_transform
@@ -36,16 +36,26 @@ struct SIGMOID:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         t1_shape: TensorShape,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
         """Forward operation of sigmoid."""
         elwise_transform[Self.sigmoid](res, t1)
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
         """Backward operation of sigmoid."""
         var grad_ptr = grad.data()
         var t1_ptr = t1.data()
@@ -61,7 +71,7 @@ struct SIGMOID:
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
-        vectorize[nelts](ug_shape.num_elements(), vec_sigmoid_bw)
+        vectorize[nelts_of[dt]()](ug_shape.num_elements(), vec_sigmoid_bw)
 
 
 struct RELU:
@@ -72,10 +82,8 @@ struct RELU:
     @staticmethod
     @always_inline
     def relu[
-        type: DType, simd_width: SIMDLength, //
-    ](x: SIMD[type, simd_width]) -> SIMD[
-        type, simd_width
-    ] where type.is_floating_point():
+        type: DType, simd_width: Int
+    ](x: SIMD[type, simd_width]) -> SIMD[type, simd_width]:
         return x.gt(0).select(x, SIMD[type, simd_width](0))
 
     @staticmethod
@@ -89,16 +97,32 @@ struct RELU:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         t1_shape: TensorShape,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]):
         """Forward operation of relu."""
-        elwise_transform[Self.relu](res, t1)
+        var res_ptr = res.data()
+        var t1_ptr = t1.data()
+
+        def vec_relu[w: Int](idx: Int) {imm res_ptr, imm t1_ptr}:
+            res_ptr.unsafe_store(
+                idx, Self.relu(t1_ptr.unsafe_load[width=w](idx))
+            )
+
+        vectorize[nelts_of[dt]()](t1_shape.num_elements(), vec_relu)
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ):
         """Backward operation of relu."""
         var grad_ptr = grad.data()
         var t1_ptr = t1.data()
@@ -114,7 +138,7 @@ struct RELU:
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
-        vectorize[nelts](ug_shape.num_elements(), vec_relu_bw)
+        vectorize[nelts_of[dt]()](ug_shape.num_elements(), vec_relu_bw)
 
 
 struct LEAKYRELU:
@@ -124,9 +148,13 @@ struct LEAKYRELU:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
         """Forward operation of leaky_relu."""
 
         def leaky_relu[
@@ -147,10 +175,16 @@ struct LEAKYRELU:
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
         """Backward operation of leaky_relu."""
 
         @always_inline
@@ -181,7 +215,7 @@ struct LEAKYRELU:
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
-        vectorize[nelts](ug_shape.num_elements(), vec_leaky_relu_bw)
+        vectorize[nelts_of[dt]()](ug_shape.num_elements(), vec_leaky_relu_bw)
 
 
 struct TANH:
@@ -210,16 +244,26 @@ struct TANH:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         t1_shape: TensorShape,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
         """Forward operation of tanh."""
         elwise_transform[Self.tanh](res, t1)
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
         """Backward operation of tanh."""
         var grad_ptr = grad.data()
         var t1_ptr = t1.data()
@@ -235,7 +279,7 @@ struct TANH:
                 * ug_ptr.unsafe_load[width=w](idx),
             )
 
-        vectorize[nelts](ug_shape.num_elements(), vec_tanh_bw)
+        vectorize[nelts_of[dt]()](ug_shape.num_elements(), vec_tanh_bw)
 
 
 struct CLIP:
@@ -245,23 +289,26 @@ struct CLIP:
 
     @staticmethod
     def forward[
-        t_shape: TensorShape, attributes: AttributeVector
-    ](mut res: Tensor[dtype], t: Tensor[dtype]):
+        dt: DType,
+        //,
+        t_shape: TensorShape,
+        attributes: AttributeVector,
+    ](res: MutTensorView[dt, _], t: ImmTensorView[dt, _]):
         """Forward pass of the clip operation."""
         comptime min_attr = attributes["min"]
         comptime max_attr = attributes["max"]
 
-        var min_val: Scalar[dtype]
+        var min_val: Scalar[dt]
         comptime if min_attr:
-            min_val = min_attr.value().to_scalar[dtype]()
+            min_val = min_attr.value().to_scalar[dt]()
         else:
-            min_val = min_finite[dtype]()
+            min_val = min_finite[dt]()
 
-        var max_val: Scalar[dtype]
+        var max_val: Scalar[dt]
         comptime if max_attr:
-            max_val = max_attr.value().to_scalar[dtype]()
+            max_val = max_attr.value().to_scalar[dt]()
         else:
-            max_val = max_finite[dtype]()
+            max_val = max_finite[dt]()
 
         var res_ptr = res.data()
         var t_ptr = t.data()
@@ -273,29 +320,35 @@ struct CLIP:
                 i, t_ptr.unsafe_load[width=w](i).clamp(min_val, max_val)
             )
 
-        vectorize[nelts](t_shape.num_elements(), vec_clip)
+        vectorize[nelts_of[dt]()](t_shape.num_elements(), vec_clip)
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t_shape: TensorShape,
         attributes: AttributeVector = AttributeVector(),
-    ](ug: Tensor[dtype], t: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ):
         """Backward operation of clip."""
         comptime min_attr = attributes["min"]
         comptime max_attr = attributes["max"]
 
-        var min_val: Scalar[dtype]
+        var min_val: Scalar[dt]
         comptime if min_attr:
-            min_val = min_attr.value().to_scalar[dtype]()
+            min_val = min_attr.value().to_scalar[dt]()
         else:
-            min_val = min_finite[dtype]()
+            min_val = min_finite[dt]()
 
-        var max_val: Scalar[dtype]
+        var max_val: Scalar[dt]
         comptime if max_attr:
-            max_val = max_attr.value().to_scalar[dtype]()
+            max_val = max_attr.value().to_scalar[dt]()
         else:
-            max_val = max_finite[dtype]()
+            max_val = max_finite[dt]()
 
         var grad_ptr = grad.data()
         var t_ptr = t.data()
@@ -317,7 +370,7 @@ struct CLIP:
                 ),
             )
 
-        vectorize[nelts](t_shape.num_elements(), vec_clip_bw)
+        vectorize[nelts_of[dt]()](t_shape.num_elements(), vec_clip_bw)
 
 
 struct SQUEEZE:
@@ -340,16 +393,24 @@ struct SQUEEZE:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]):
         unsafe_memcpy(dest=res.data(), src=t1.data(), count=t1.num_elements())
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ):
         accumulate_op[add](grad, ug)
 
 
@@ -376,16 +437,24 @@ struct UNSQUEEZE:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]):
         unsafe_memcpy(dest=res.data(), src=t1.data(), count=t1.num_elements())
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t1_shape: TensorShape,
-    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ):
         accumulate_op[add](grad, ug)
 
 
@@ -480,9 +549,10 @@ struct SLICE:
         starts: TensorShape,
         ends: TensorShape,
         backward_op: Bool = False,
+        dt: DType = dtype,
     ](
-        res_ptr: MutPointer[Scalar[dtype], _],
-        t1_ptr: ImmPointer[Scalar[dtype], _],
+        res_ptr: MutPointer[Scalar[dt], _],
+        t1_ptr: ImmPointer[Scalar[dt], _],
         last_dims: Int,
         position: Int,
         last_position: Int,
@@ -536,12 +606,12 @@ struct SLICE:
 
                 idx_original_temp += stride * w
 
-            vectorize[nelts](last_dims, v_slice)
+            vectorize[nelts_of[dt]()](last_dims, v_slice)
             return
 
         for _ in range(shape[position]):
             Self.recursive_iters_slice[
-                shape, original_shape, steps, starts, ends, backward_op
+                shape, original_shape, steps, starts, ends, backward_op, dt
             ](
                 res_ptr,
                 t1_ptr,
@@ -557,13 +627,15 @@ struct SLICE:
 
     @staticmethod
     def slice_kernel[
+        dt: DType,
+        //,
         res_shape: TensorShape,
         original_shape: TensorShape,
         steps: TensorShape,
         starts: TensorShape,
         ends: TensorShape,
         backward_op: Bool = False,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]):
         comptime strides = original_shape.strides()
 
         var last_dims = 1
@@ -604,7 +676,7 @@ struct SLICE:
             imm orig_stride,
         }:
             Self.recursive_iters_slice[
-                res_shape, original_shape, steps, starts, ends, backward_op
+                res_shape, original_shape, steps, starts, ends, backward_op, dt
             ](
                 res_ptr,
                 t1_ptr,
@@ -641,9 +713,11 @@ struct SLICE:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         t1_shape: TensorShape,
         attributes: AttributeVector,
-    ](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    ](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]):
         comptime axes = Self._extract_axes[t1_shape, attributes]()
         comptime starts = Self.reorder_positions[0](
             attributes["starts"]
@@ -668,10 +742,16 @@ struct SLICE:
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         ug_shape: TensorShape,
         t1_shape: TensorShape,
         attributes: AttributeVector = AttributeVector(),
-    ](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ):
         comptime axes = Self._extract_axes[t1_shape, attributes]()
         comptime starts = Self.reorder_positions[0](
             attributes["starts"]

@@ -2,7 +2,13 @@ from std.algorithm.functional import vectorize
 from std.utils.index import IndexList
 from max.algorithm import parallelize
 
-from magma import Tensor, TensorShape, dtype, nelts
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    TensorShape,
+    accum_dtype,
+    nelts_of,
+)
 from magma.autograd.attributes import Attribute, AttributeVector
 
 
@@ -68,16 +74,18 @@ struct CONV2D:
 
     @staticmethod
     def forward[
+        dt: DType,
+        //,
         input_shape: TensorShape,
         kernel_shape: TensorShape,
         bias_shape: TensorShape,
         attributes: AttributeVector,
     ](
-        mut outputs: Tensor[dtype],
-        inputs: Tensor[dtype],
-        kernel: Tensor[dtype],
-        bias: Tensor[dtype],
-    ):
+        outputs: MutTensorView[dt, _],
+        inputs: ImmTensorView[dt, _],
+        kernel: ImmTensorView[dt, _],
+        bias: ImmTensorView[dt, _],
+    ) where dt.is_floating_point():
         """Perform 2D convolution on input tensor with kernel and bias."""
         comptime padding = attributes["padding"].or_else(
             Attribute("padding", IndexList[2](0, 0))
@@ -120,9 +128,11 @@ struct CONV2D:
         comptime kernel_strides = kernel_shape.strides()
         comptime outputs_strides = output_shape.strides()
         comptime col_strides = col_shape.strides()
+        comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
 
-        var col = List[Scalar[dtype]](
-            length=col_shape.num_elements(), fill=Scalar[dtype](0)
+        var col = List[Scalar[dt]](
+            length=col_shape.num_elements(), fill=Scalar[dt](0)
         )
         var col_ptr = col.unsafe_ptr()
         var inputs_ptr = inputs.data()
@@ -171,7 +181,7 @@ struct CONV2D:
             for out_ch in range(out_channels):
                 for ux in range(out_x):
                     for uy in range(out_y):
-                        var result: SIMD[dtype, nelts] = 0
+                        var result = SIMD[acc_dt, width](0)
 
                         def v_im2col[
                             _nelts: Int
@@ -194,21 +204,26 @@ struct CONV2D:
                                 out_ch * kernel_strides[0] + in_ch_kx_ky
                             )
 
-                            comptime if _nelts == nelts:
-                                result += col_ptr.unsafe_load[width=nelts](
-                                    col_index
-                                ) * kernel_ptr.unsafe_load[width=nelts](
-                                    kernel_index
+                            comptime if _nelts == width:
+                                result += (
+                                    col_ptr.unsafe_load[width=width](
+                                        col_index
+                                    ).cast[acc_dt]()
+                                    * kernel_ptr.unsafe_load[width=width](
+                                        kernel_index
+                                    ).cast[acc_dt]()
                                 )
                             else:
                                 result[0] += (
-                                    col_ptr.unsafe_load[width=_nelts](col_index)
+                                    col_ptr.unsafe_load[width=_nelts](
+                                        col_index
+                                    ).cast[acc_dt]()
                                     * kernel_ptr.unsafe_load[width=_nelts](
                                         kernel_index
-                                    )
+                                    ).cast[acc_dt]()
                                 ).reduce_add()
 
-                        vectorize[nelts](in_channels * k_x * k_y, v_im2col)
+                        vectorize[width](in_channels * k_x * k_y, v_im2col)
 
                         var output_index = (
                             batch * outputs_strides[0]
@@ -218,14 +233,17 @@ struct CONV2D:
                         )
 
                         outputs_ptr[unsafe_offset=output_index] = (
-                            result.reduce_add() + bias_ptr[unsafe_offset=out_ch]
-                        )
+                            result.reduce_add()
+                            + bias_ptr[unsafe_offset=out_ch].cast[acc_dt]()
+                        ).cast[dt]()
 
         parallelize(conv, batch_size)
         _ = col^
 
     @staticmethod
     def backward[
+        dt: DType,
+        //,
         tensor_id: Int,
         ug_shape: TensorShape,
         input_shape: TensorShape,
@@ -233,12 +251,12 @@ struct CONV2D:
         bias_shape: TensorShape,
         attributes: AttributeVector,
     ](
-        ug: Tensor[dtype],
-        inputs: Tensor[dtype],
-        kernel: Tensor[dtype],
-        bias: Tensor[dtype],
-        mut grad: Tensor[dtype],
-    ):
+        ug: ImmTensorView[dt, _],
+        inputs: ImmTensorView[dt, _],
+        kernel: ImmTensorView[dt, _],
+        bias: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
         """Backward operation of 2D convolution."""
         comptime padding = attributes["padding"].or_else(
             Attribute("padding", IndexList[2](0, 0))
@@ -280,6 +298,7 @@ struct CONV2D:
         comptime ug_shape_2 = ug_shape[2]
         comptime ug_shape_3 = ug_shape[3]
 
+        comptime acc_dt = accum_dtype[dt]()
         var res_ptr = grad.data()
         var ug_ptr = ug.data()
 
@@ -350,7 +369,7 @@ struct CONV2D:
                     var in_ch = k // (kernel_shape_2 * kernel_shape_3)
                     var kx = div_res % kernel_shape_2
 
-                    var result: Scalar[dtype] = 0
+                    var result = Scalar[acc_dt](0)
                     for batch in range(input_shape_0):
                         for ux in range(ug_shape_2):
                             for uy in range(ug_shape_3):
@@ -383,12 +402,16 @@ struct CONV2D:
                                 )
 
                                 result += (
-                                    inputs_ptr[unsafe_offset=input_index]
-                                    * ug_ptr[unsafe_offset=ug_index]
+                                    inputs_ptr[unsafe_offset=input_index].cast[
+                                        acc_dt
+                                    ]()
+                                    * ug_ptr[unsafe_offset=ug_index].cast[
+                                        acc_dt
+                                    ]()
                                 )
 
                     var kernel_index = channel_offset + k
-                    res_ptr[unsafe_offset=kernel_index] += result
+                    res_ptr[unsafe_offset=kernel_index] += result.cast[dt]()
 
             parallelize(kernel_grad, ug_shape_1)
 
@@ -396,19 +419,21 @@ struct CONV2D:
 
             def bias_grad(out_ch: Int) {imm res_ptr, imm ug_ptr}:
                 var channel_offset = out_ch * ug_strides_1
-                var sum: Scalar[dtype] = 0
+                var sum = Scalar[acc_dt](0)
                 for batch in range(ug_shape_0):
                     var batch_offset = batch * ug_strides_0 + channel_offset
 
                     def vec_sum[
                         w: Int
                     ](ux_uy: Int) {mut sum, imm ug_ptr, imm batch_offset}:
-                        sum += ug_ptr.unsafe_load[width=w](
-                            batch_offset + ux_uy
-                        ).reduce_add()
+                        sum += (
+                            ug_ptr.unsafe_load[width=w](batch_offset + ux_uy)
+                            .cast[acc_dt]()
+                            .reduce_add()
+                        )
 
-                    vectorize[nelts](ug_shape_2 * ug_shape_3, vec_sum)
+                    vectorize[nelts_of[dt]()](ug_shape_2 * ug_shape_3, vec_sum)
 
-                res_ptr[unsafe_offset=out_ch] += sum
+                res_ptr[unsafe_offset=out_ch] += sum.cast[dt]()
 
             parallelize(bias_grad, ug_shape_1)

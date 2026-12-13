@@ -5,7 +5,7 @@ from std.sys.info import simd_width_of
 from std.utils.index import IndexList
 from max.algorithm import parallelize
 
-from magma import Tensor, TensorShape, dtype
+from magma import ImmTensorView, MutTensorView, TensorShape, accum_dtype, dtype
 from magma.nn.tensor import MAX_RANK
 from magma.utils.tensorutils import (
     broadcast_calculate_strides,
@@ -23,14 +23,16 @@ def calculate_block[
     BLOCK_N: Int,
     nelts: Int,
     accumulate: Bool = False,
+    dt: DType = dtype,
 ](
-    res: MutPointer[Scalar[dtype], _],
-    t1: ImmPointer[Scalar[dtype], _],
-    t2: ImmPointer[Scalar[dtype], _],
+    res: MutPointer[Scalar[dt], _],
+    t1: ImmPointer[Scalar[dt], _],
+    t2: ImmPointer[Scalar[dt], _],
     bm: Int,
     bn: Int,
 ):
-    var acc = unsafe_stack_allocation[BLOCK_M * BLOCK_N, Scalar[dtype]]()
+    comptime acc_dt = accum_dtype[dt]()
+    var acc = unsafe_stack_allocation[BLOCK_M * BLOCK_N, Scalar[acc_dt]]()
     unsafe_memset_zero(acc, BLOCK_M * BLOCK_N)
 
     for k in range(K):
@@ -41,8 +43,12 @@ def calculate_block[
             ](n: Int) {imm acc, imm t1, imm t2, imm bm, imm bn, imm k}:
                 acc.unsafe_store(
                     m * BLOCK_N + n,
-                    SIMD[dtype, w](t1[unsafe_offset=(bm + m) * K + k]).fma(
-                        t2.unsafe_load[width=w](k * N + (bn + n)),
+                    SIMD[acc_dt, w](
+                        t1[unsafe_offset=(bm + m) * K + k].cast[acc_dt]()
+                    ).fma(
+                        t2.unsafe_load[width=w](k * N + (bn + n)).cast[
+                            acc_dt
+                        ](),
                         acc.unsafe_load[width=w](m * BLOCK_N + n),
                     ),
                 )
@@ -56,12 +62,12 @@ def calculate_block[
                 res.unsafe_store(
                     (bm + m) * N + (bn + n),
                     res.unsafe_load[width=w]((bm + m) * N + (bn + n))
-                    + acc.unsafe_load[width=w](m * BLOCK_N + n),
+                    + acc.unsafe_load[width=w](m * BLOCK_N + n).cast[dt](),
                 )
             else:
                 res.unsafe_store(
                     (bm + m) * N + (bn + n),
-                    acc.unsafe_load[width=w](m * BLOCK_N + n),
+                    acc.unsafe_load[width=w](m * BLOCK_N + n).cast[dt](),
                 )
 
         vectorize[nelts](BLOCK_N, vec_store)
@@ -69,10 +75,10 @@ def calculate_block[
 
 @always_inline
 def _transpose_2d_ptr[
-    rows: Int, cols: Int, parallel: Bool = True
-](src: ImmPointer[Scalar[dtype], _]) -> List[Scalar[dtype]]:
-    var res = List[Scalar[dtype]](length=rows * cols, fill=Scalar[dtype](0))
-    comptime nelts = simd_width_of[dtype]()
+    rows: Int, cols: Int, parallel: Bool = True, dt: DType = dtype
+](src: ImmPointer[Scalar[dt], _]) -> List[Scalar[dt]]:
+    var res = List[Scalar[dt]](length=rows * cols, fill=Scalar[dt](0))
+    comptime nelts = simd_width_of[dt]()
     var res_ptr = res.unsafe_ptr()
 
     def proc_row(i: Int) {imm res_ptr, imm src}:
@@ -99,12 +105,13 @@ def dot_2d[
     K: Int,
     accumulate: Bool = False,
     parallel: Bool = True,
+    dt: DType = dtype,
 ](
-    res: MutPointer[Scalar[dtype], _],
-    t1: ImmPointer[Scalar[dtype], _],
-    t2: ImmPointer[Scalar[dtype], _],
+    res: MutPointer[Scalar[dt], _],
+    t1: ImmPointer[Scalar[dt], _],
+    t2: ImmPointer[Scalar[dt], _],
 ):
-    comptime nelts = simd_width_of[dtype]()
+    comptime nelts = simd_width_of[dt]()
     comptime BLOCK_N = 8 * 2
     comptime BLOCK_M = 6
 
@@ -118,14 +125,14 @@ def dot_2d[
 
             for n_outer in range(0, N // BLOCK_N):
                 var bn = n_outer * BLOCK_N
-                calculate_block[M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate](
-                    res, t1, t2, bm, bn
-                )
+                calculate_block[
+                    M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate, dt
+                ](res, t1, t2, bm, bn)
 
             comptime if BLOCK_N_REMAINDER > 0:
                 var bn = N - BLOCK_N_REMAINDER
                 calculate_block[
-                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate
+                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
                 ](res, t1, t2, bm, bn)
 
         comptime if parallel:
@@ -140,13 +147,20 @@ def dot_2d[
         for n_outer in range(0, N // BLOCK_N):
             var bn = n_outer * BLOCK_N
             calculate_block[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate
+                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate, dt
             ](res, t1, t2, bm, bn)
 
         comptime if BLOCK_N_REMAINDER > 0:
             var bn = N - BLOCK_N_REMAINDER
             calculate_block[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N_REMAINDER, nelts, accumulate
+                M,
+                N,
+                K,
+                BLOCK_M_REMAINDER,
+                BLOCK_N_REMAINDER,
+                nelts,
+                accumulate,
+                dt,
             ](res, t1, t2, bm, bn)
 
 
@@ -157,14 +171,15 @@ def dot_2d_transpose_t2[
     K: Int,
     accumulate: Bool = False,
     parallel: Bool = True,
+    dt: DType = dtype,
 ](
-    C: MutPointer[Scalar[dtype], _],
-    A: ImmPointer[Scalar[dtype], _],
-    B: ImmPointer[Scalar[dtype], _],
+    C: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
 ):
     """Compute C = A @ B^T where A is (M, K), B is (N, K), and C is (M, N)."""
-    var b_t = _transpose_2d_ptr[N, K, parallel](B)
-    dot_2d[M, N, K, accumulate, parallel](C, A, b_t.unsafe_ptr())
+    var b_t = _transpose_2d_ptr[N, K, parallel, dt](B)
+    dot_2d[M, N, K, accumulate, parallel, dt](C, A, b_t.unsafe_ptr())
 
 
 @always_inline
@@ -174,30 +189,42 @@ def dot_2d_transpose_t1[
     K: Int,
     accumulate: Bool = False,
     parallel: Bool = True,
+    dt: DType = dtype,
 ](
-    C: MutPointer[Scalar[dtype], _],
-    A: ImmPointer[Scalar[dtype], _],
-    B: ImmPointer[Scalar[dtype], _],
+    C: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
 ):
     """Compute C = A^T @ B where A is (K, M), B is (K, N), and C is (M, N)."""
-    var a_t = _transpose_2d_ptr[K, M, parallel](A)
-    dot_2d[M, N, K, accumulate, parallel](C, a_t.unsafe_ptr(), B)
+    var a_t = _transpose_2d_ptr[K, M, parallel, dt](A)
+    dot_2d[M, N, K, accumulate, parallel, dt](C, a_t.unsafe_ptr(), B)
 
 
 @always_inline
 def dot[
-    t1_shape: TensorShape, t2_shape: TensorShape, accumulate: Bool = False
-](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
-    dot[t1_shape, t2_shape, accumulate](res.data(), t1.data(), t2.data())
-
-
-@always_inline
-def dot[
-    t1_shape: TensorShape, t2_shape: TensorShape, accumulate: Bool = False
+    dt: DType,
+    //,
+    t1_shape: TensorShape,
+    t2_shape: TensorShape,
+    accumulate: Bool = False,
 ](
-    res: MutPointer[Scalar[dtype], _],
-    t1: ImmPointer[Scalar[dtype], _],
-    t2: ImmPointer[Scalar[dtype], _],
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+):
+    dot[t1_shape, t2_shape, accumulate, dt](res.data(), t1.data(), t2.data())
+
+
+@always_inline
+def dot[
+    t1_shape: TensorShape,
+    t2_shape: TensorShape,
+    accumulate: Bool = False,
+    dt: DType = dtype,
+](
+    res: MutPointer[Scalar[dt], _],
+    t1: ImmPointer[Scalar[dt], _],
+    t2: ImmPointer[Scalar[dt], _],
 ):
     dot_2d[
         t1_shape[0],
@@ -205,15 +232,19 @@ def dot[
         t1_shape[1],
         accumulate=accumulate,
         parallel=True,
+        dt=dt,
     ](res, t1, t2)
 
 
 def dot_transpose_t2[
-    A_shape: TensorShape, B_shape: TensorShape, accumulate: Bool = False
+    A_shape: TensorShape,
+    B_shape: TensorShape,
+    accumulate: Bool = False,
+    dt: DType = dtype,
 ](
-    C: MutPointer[Scalar[dtype], _],
-    A: ImmPointer[Scalar[dtype], _],
-    B: ImmPointer[Scalar[dtype], _],
+    C: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
 ):
     dot_2d_transpose_t2[
         A_shape[0],
@@ -221,24 +252,36 @@ def dot_transpose_t2[
         A_shape[1],
         accumulate=accumulate,
         parallel=True,
+        dt=dt,
     ](C, A, B)
 
 
 def dot_transpose_t2[
-    A_shape: TensorShape, B_shape: TensorShape, accumulate: Bool = False
-](mut C: Tensor[dtype], A: Tensor[dtype], B: Tensor[dtype]):
-    dot_transpose_t2[A_shape, B_shape, accumulate](C.data(), A.data(), B.data())
+    dt: DType,
+    //,
+    A_shape: TensorShape,
+    B_shape: TensorShape,
+    accumulate: Bool = False,
+](C: MutTensorView[dt, _], A: ImmTensorView[dt, _], B: ImmTensorView[dt, _]):
+    dot_transpose_t2[A_shape, B_shape, accumulate, dt](
+        C.data(), A.data(), B.data()
+    )
 
 
 def dot_transpose_t1[
-    A_shape: TensorShape, B_shape: TensorShape, accumulate: Bool = False
-](mut C: Tensor[dtype], A: Tensor[dtype], B: Tensor[dtype]):
+    dt: DType,
+    //,
+    A_shape: TensorShape,
+    B_shape: TensorShape,
+    accumulate: Bool = False,
+](C: MutTensorView[dt, _], A: ImmTensorView[dt, _], B: ImmTensorView[dt, _]):
     dot_2d_transpose_t1[
         A_shape[1],
         B_shape[1],
         A_shape[0],
         accumulate=accumulate,
         parallel=True,
+        dt=dt,
     ](C.data(), A.data(), B.data())
 
 
@@ -288,8 +331,12 @@ def _batch_index[
 
 @always_inline
 def batched_dot[
-    t1_shape: TensorShape, t2_shape: TensorShape
-](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
+    dt: DType, //, t1_shape: TensorShape, t2_shape: TensorShape
+](
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+):
     """Compute 2D or N-D batched matrix multiplication with batch broadcast."""
     comptime if t1_shape.rank() == 2 and t2_shape.rank() == 2:
         dot[t1_shape, t2_shape](res, t1, t2)
@@ -314,7 +361,7 @@ def batched_dot[
             def batch_fwd(b: Int) {imm res_ptr, imm t1_ptr, imm t2_ptr}:
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                 var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                dot_2d[M, N, K, accumulate=False, parallel=False](
+                dot_2d[M, N, K, accumulate=False, parallel=False, dt=dt](
                     res_ptr.unsafe_offset(b * M * N),
                     t1_ptr.unsafe_offset(b1_idx * M * K),
                     t2_ptr.unsafe_offset(b2_idx * K * N),
@@ -325,7 +372,7 @@ def batched_dot[
             for b in range(total_batches):
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                 var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                dot_2d[M, N, K, accumulate=False, parallel=True](
+                dot_2d[M, N, K, accumulate=False, parallel=True, dt=dt](
                     res_ptr.unsafe_offset(b * M * N),
                     t1_ptr.unsafe_offset(b1_idx * M * K),
                     t2_ptr.unsafe_offset(b2_idx * K * N),
@@ -334,15 +381,17 @@ def batched_dot[
 
 @always_inline
 def batched_dot_backward[
+    dt: DType,
+    //,
     tensor_id: Int,
     ug_shape: TensorShape,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
 ](
-    ug: Tensor[dtype],
-    t1: Tensor[dtype],
-    t2: Tensor[dtype],
-    mut grad: Tensor[dtype],
+    ug: ImmTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+    grad: MutTensorView[dt, _],
 ):
     """Accumulate backward gradients for 2D or N-D batched matmul."""
     comptime if t1_shape.rank() == 2 and t2_shape.rank() == 2:
@@ -375,7 +424,7 @@ def batched_dot_backward[
                 ) {imm grad_ptr, imm ug_ptr, imm t2_ptr}:
                     var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
                     dot_2d_transpose_t2[
-                        M, K, N, accumulate=True, parallel=False
+                        M, K, N, accumulate=True, parallel=False, dt=dt
                     ](
                         grad_ptr.unsafe_offset(b * M * K),
                         ug_ptr.unsafe_offset(b * M * N),
@@ -388,7 +437,7 @@ def batched_dot_backward[
                     var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                     var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
                     dot_2d_transpose_t2[
-                        M, K, N, accumulate=True, parallel=True
+                        M, K, N, accumulate=True, parallel=True, dt=dt
                     ](
                         grad_ptr.unsafe_offset(b1_idx * M * K),
                         ug_ptr.unsafe_offset(b * M * N),
@@ -403,7 +452,7 @@ def batched_dot_backward[
                 ) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
                     var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                     dot_2d_transpose_t1[
-                        K, N, M, accumulate=True, parallel=False
+                        K, N, M, accumulate=True, parallel=False, dt=dt
                     ](
                         grad_ptr.unsafe_offset(b * K * N),
                         t1_ptr.unsafe_offset(b1_idx * M * K),
@@ -416,7 +465,7 @@ def batched_dot_backward[
                     var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                     var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
                     dot_2d_transpose_t1[
-                        K, N, M, accumulate=True, parallel=True
+                        K, N, M, accumulate=True, parallel=True, dt=dt
                     ](
                         grad_ptr.unsafe_offset(b2_idx * K * N),
                         t1_ptr.unsafe_offset(b1_idx * M * K),

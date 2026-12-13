@@ -1,4 +1,7 @@
-from std.memory import unsafe_memset_zero
+from std.algorithm.functional import vectorize
+from std.memory import unsafe_memcpy, unsafe_memset_zero
+from std.sys import size_of
+from std.sys.info import simd_width_of
 from std.testing import assert_true
 from std.utils.index import IndexList
 
@@ -64,6 +67,40 @@ struct TensorShape(Equatable, TrivialRegisterPassable, Writable):
             result[i] = result[i + 1] * self._shape[i + 1]
         return result
 
+    @inline(.nodebug)
+    def copy_bytes_to(self, dst: MutPointer[UInt8, _]):
+        unsafe_memcpy(
+            dest=dst,
+            src=self._data.unsafe_ptr().as_imm().unsafe_bitcast[UInt8](),
+            count=self.num_elements() * size_of[Scalar[Self.dtype]](),
+        )
+
+    @inline(.nodebug)
+    def view(self) -> ImmTensorView[Self.dtype, origin_of(self._data)]:
+        return ImmTensorView[Self.dtype, origin_of(self._data)](
+            self._data.unsafe_ptr().as_imm(), self._shape
+        )
+
+    @inline(.nodebug)
+    def mut_view(mut self) -> MutTensorView[Self.dtype, origin_of(self._data)]:
+        return MutTensorView[Self.dtype, origin_of(self._data)](
+            self._data.unsafe_ptr(), self._shape
+        )
+
+    def cast[target_dt: DType](self) -> Tensor[target_dt]:
+        """Return a copy of this tensor cast elementwise to `target_dt`."""
+        var res = Tensor[target_dt](self._shape)
+        var src_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_cast[w: Int](i: Int) {imm src_ptr, imm dst_ptr}:
+            dst_ptr.unsafe_store(
+                i, src_ptr.unsafe_load[width=w](i).cast[target_dt]()
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](self.num_elements(), vec_cast)
+        return res^
+
     def write_to(self, mut writer: Some[Writer]):
         writer.write("(")
         for i in range(self._rank):
@@ -98,7 +135,134 @@ struct TensorShape(Equatable, TrivialRegisterPassable, Writable):
         return result^
 
 
-struct Tensor[dtype: DType](Copyable, Movable, Writable):
+trait TensorInput:
+    """Interface for tensor-like inputs accepted by Model forward/backward."""
+
+    comptime ElementDType: DType
+
+    def shape(self) -> TensorShape:
+        ...
+
+    def num_elements(self) -> Int:
+        ...
+
+    def copy_bytes_to(self, dst: MutPointer[UInt8, _]):
+        ...
+
+
+struct TensorView[mut: Bool, //, dtype: DType, origin: Origin[mut=mut]](
+    ImplicitlyCopyable, TensorInput, Writable
+):
+    """Non-owning, origin-tracked typed view over contiguous tensor memory."""
+
+    comptime ElementDType = Self.dtype
+
+    var _ptr: Pointer[Scalar[Self.dtype], Self.origin]
+    var _shape: TensorShape
+
+    def __init__(
+        out self,
+        ptr: Pointer[Scalar[Self.dtype], Self.origin],
+        shape: TensorShape,
+    ):
+        self._ptr = ptr
+        self._shape = shape
+
+    @implicit
+    def __init__(out self, ref[Self.origin] t: Tensor[Self.dtype]):
+        self._ptr = t._data.unsafe_ptr().unsafe_origin_cast[Self.origin]()
+        self._shape = t._shape
+
+    @implicit
+    def __init__[
+        mut_origin: MutOrigin, //
+    ](
+        out self: TensorView[Self.dtype, ImmOrigin(mut_origin)],
+        other: TensorView[Self.dtype, mut_origin],
+    ):
+        self._ptr = other._ptr.as_imm()
+        self._shape = other._shape
+
+    @inline(.nodebug)
+    def __getitem__(self, index: Int) -> Scalar[Self.dtype]:
+        return self._ptr[unsafe_offset=index]
+
+    @inline(.nodebug)
+    def __setitem__(self, index: Int, value: Scalar[Self.dtype]) where Self.mut:
+        self._ptr.unsafe_mut_cast[True]().unsafe_store(index, value)
+
+    @inline(.nodebug)
+    def data(self) -> Pointer[Scalar[Self.dtype], Self.origin]:
+        return self._ptr
+
+    @inline(.nodebug)
+    def shape(self) -> TensorShape:
+        return self._shape
+
+    @inline(.nodebug)
+    def load[simd_width: Int](self, index: Int) -> SIMD[Self.dtype, simd_width]:
+        return self._ptr.unsafe_load[width=simd_width](index)
+
+    @inline(.nodebug)
+    def store[
+        simd_width: Int
+    ](self, index: Int, value: SIMD[Self.dtype, simd_width]) where Self.mut:
+        self._ptr.unsafe_mut_cast[True]().unsafe_store(index, value)
+
+    @inline(.nodebug)
+    def strides(self) -> IndexList[MAX_RANK]:
+        return self._shape.strides()
+
+    @inline(.nodebug)
+    def rank(self) -> Int:
+        return self._shape.rank()
+
+    @inline(.nodebug)
+    def num_elements(self) -> Int:
+        return self._shape.num_elements()
+
+    @inline(.nodebug)
+    def dim(self, index: Int) -> Int:
+        return self._shape[index]
+
+    @inline(.nodebug)
+    def copy_bytes_to(self, dst: MutPointer[UInt8, _]):
+        unsafe_memcpy(
+            dest=dst,
+            src=self._ptr.as_imm().unsafe_bitcast[UInt8](),
+            count=self.num_elements() * size_of[Scalar[Self.dtype]](),
+        )
+
+    def to_tensor(self) -> Tensor[Self.dtype]:
+        var res = Tensor[Self.dtype](self._shape)
+        unsafe_memcpy(
+            dest=res.data(),
+            src=self._ptr.as_imm(),
+            count=self.num_elements(),
+        )
+        return res^
+
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write("[")
+        var n = self.num_elements()
+        for i in range(n):
+            writer.write(self[i])
+            if i < n - 1:
+                writer.write(", ")
+        writer.write("]")
+
+
+comptime ImmTensorView[dtype: DType, origin: ImmOrigin] = TensorView[
+    dtype, origin
+]
+comptime MutTensorView[dtype: DType, origin: MutOrigin] = TensorView[
+    dtype, origin
+]
+
+
+struct Tensor[dtype: DType](Copyable, Movable, TensorInput, Writable):
+    comptime ElementDType = Self.dtype
+
     var _data: List[Scalar[Self.dtype]]
     var _shape: TensorShape
 
@@ -178,6 +342,40 @@ struct Tensor[dtype: DType](Copyable, Movable, Writable):
     def ireshape(mut self, new_shape: TensorShape) raises:
         assert_true(self.num_elements() == new_shape.num_elements())
         self._shape = new_shape
+
+    @inline(.nodebug)
+    def copy_bytes_to(self, dst: MutPointer[UInt8, _]):
+        unsafe_memcpy(
+            dest=dst,
+            src=self._data.unsafe_ptr().as_imm().unsafe_bitcast[UInt8](),
+            count=self.num_elements() * size_of[Scalar[Self.dtype]](),
+        )
+
+    @inline(.nodebug)
+    def view(self) -> ImmTensorView[Self.dtype, origin_of(self._data)]:
+        return ImmTensorView[Self.dtype, origin_of(self._data)](
+            self._data.unsafe_ptr().as_imm(), self._shape
+        )
+
+    @inline(.nodebug)
+    def mut_view(mut self) -> MutTensorView[Self.dtype, origin_of(self._data)]:
+        return MutTensorView[Self.dtype, origin_of(self._data)](
+            self._data.unsafe_ptr(), self._shape
+        )
+
+    def cast[target_dt: DType](self) -> Tensor[target_dt]:
+        """Return a copy of this tensor cast elementwise to `target_dt`."""
+        var res = Tensor[target_dt](self._shape)
+        var src_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_cast[w: Int](i: Int) {imm src_ptr, imm dst_ptr}:
+            dst_ptr.unsafe_store(
+                i, src_ptr.unsafe_load[width=w](i).cast[target_dt]()
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](self.num_elements(), vec_cast)
+        return res^
 
     def write_to(self, mut writer: Some[Writer]):
         writer.write("[")
