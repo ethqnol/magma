@@ -1,4 +1,6 @@
 from .basics import CAST
+from .embedding import EMBEDDING
+from .loss_ops import CROSS_ENTROPY_IDX
 from .ops import (
     OP,
     static_result_dtype,

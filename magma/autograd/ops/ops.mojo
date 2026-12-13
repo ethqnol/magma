@@ -25,6 +25,8 @@ from .basics import (
 )
 from .conv import CONV2D
 from .dynamics import CONCAT, SPLIT
+from .embedding import EMBEDDING
+from .loss_ops import CROSS_ENTROPY_IDX
 from .mlops import (
     CLIP,
     LEAKYRELU,
@@ -69,6 +71,8 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime SLICE = OP(25, "SLICE")
     comptime LEAKYRELU = OP(28, "LEAKYRELU")
     comptime CAST = OP(29, "CAST")
+    comptime EMBEDDING = OP(30, "EMBEDDING")
+    comptime CROSS_ENTROPY_IDX = OP(31, "CROSS_ENTROPY_IDX")
 
     var id: UInt8
     var name: Bytes[16]
@@ -182,6 +186,10 @@ def static_result_shape(
         return POW.result_shape(t1_shape, t2_shape)
     elif op == OP.DOT:
         return DOT.result_shape(t1_shape, t2_shape)
+    elif op == OP.EMBEDDING:
+        return EMBEDDING.result_shape(t1_shape, t2_shape)
+    elif op == OP.CROSS_ENTROPY_IDX:
+        return CROSS_ENTROPY_IDX.result_shape(t1_shape, t2_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1, -1)
