@@ -4,23 +4,26 @@ from magma import dtype
 from magma.autograd import Graph, OP
 from magma.autograd.attributes import AttributeVector
 from magma.autograd.ops.ops import backward_op
-from magma.nn import Model, Tensor, TensorShape
+from magma.nn import ImmTensorView, Model, Tensor, TensorShape
 
 
 def assert_tensors_equal[
-    mode: String = "exact", msg: String = "Error"
-](t1: Tensor[dtype], t2: Tensor[dtype]) raises:
+    dt1: DType, dt2: DType, //, mode: String = "exact", msg: String = "Error"
+](t1: ImmTensorView[dt1, _], t2: ImmTensorView[dt2, _]) raises:
     comptime assert (
         mode == "exact" or mode == "almost"
     ), "Mode must be either 'exact' or 'almost'"
+    comptime assert dt1 == dt2, "Tensor DType mismatch"
 
     assert_equal(t1.shape(), t2.shape(), "Tensor shape mismatch")
 
     for i in range(t1.num_elements()):
         comptime if mode == "almost":
-            assert_almost_equal(t1[i], t2[i], rtol=1e-5, atol=1e-5, msg=msg)
+            assert_almost_equal(
+                Float64(t1[i]), Float64(t2[i]), rtol=1e-5, atol=1e-5, msg=msg
+            )
         else:
-            assert_equal(t1[i], t2[i], msg=msg)
+            assert_equal(t1[i], t2[i].cast[dt1](), msg=msg)
 
 
 def test_unary_op[

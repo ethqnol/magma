@@ -69,7 +69,7 @@ def test_CONCAT() raises:
     # default: dim = 0
     comptime graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=0)
     var model = Model[graph]()
-    var res = model.forward(t1, t2, t3).copy()
+    var res = model.forward(t1, t2, t3).to_tensor()
 
     comptime ug_shape = TensorShape(33, 3, 17, 19)
     var ug = Tensor[dtype](ug_shape)
@@ -80,22 +80,22 @@ def test_CONCAT() raises:
 
     assert_tensors_equal["almost"](res, expected_and_grad.expected)
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         expected_and_grad.grad_1,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[1])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[1])),
         expected_and_grad.grad_2,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[2])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[2])),
         expected_and_grad.grad_3,
     )
 
     # dim = 2
     comptime graph_2 = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=2)
     var model_2 = Model[graph_2]()
-    var res_2 = model_2.forward(t1, t2, t3).copy()
+    var res_2 = model_2.forward(t1, t2, t3).to_tensor()
 
     comptime ug_shape_2 = TensorShape(11, 3, 51, 19)
     var ug_2 = Tensor[dtype](ug_shape_2)
@@ -106,15 +106,15 @@ def test_CONCAT() raises:
 
     assert_tensors_equal["almost"](res_2, expected_and_grad_2.expected)
     assert_tensors_equal["almost"](
-        model_2.parameters.grads[comptime (graph_2.nodes[0].inputs[0])],
+        model_2.parameters.grads.view(comptime (graph_2.nodes[0].inputs[0])),
         expected_and_grad_2.grad_1,
     )
     assert_tensors_equal["almost"](
-        model_2.parameters.grads[comptime (graph_2.nodes[0].inputs[1])],
+        model_2.parameters.grads.view(comptime (graph_2.nodes[0].inputs[1])),
         expected_and_grad_2.grad_2,
     )
     assert_tensors_equal["almost"](
-        model_2.parameters.grads[comptime (graph_2.nodes[0].inputs[2])],
+        model_2.parameters.grads.view(comptime (graph_2.nodes[0].inputs[2])),
         expected_and_grad_2.grad_3,
     )
 
@@ -192,7 +192,7 @@ def test_SPLIT() raises:
     assert_tensors_equal["almost"](results[1], expected_and_grad.expected2)
     assert_tensors_equal["almost"](results[2], expected_and_grad.expected3)
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         expected_and_grad.grad,
     )
 
@@ -221,7 +221,7 @@ def test_SPLIT() raises:
     assert_tensors_equal["almost"](results_2[1], expected_and_grad_2.expected2)
     assert_tensors_equal["almost"](results_2[2], expected_and_grad_2.expected3)
     assert_tensors_equal["almost"](
-        model_2.parameters.grads[comptime (graph_2.nodes[0].inputs[0])],
+        model_2.parameters.grads.view(comptime (graph_2.nodes[0].inputs[0])),
         expected_and_grad_2.grad,
     )
 

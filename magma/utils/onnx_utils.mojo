@@ -2,6 +2,7 @@ from std.collections import Set
 from std.pathlib import Path
 from std.python import Python, PythonObject
 
+from magma import dtype
 from magma.autograd.attributes import Attribute, AttributeType
 from magma.autograd.graph import Graph, Node
 from magma.autograd.ops import OP
@@ -157,7 +158,10 @@ def load_onnx_model(
                         t" {model_tensor_shape}, got shape: {data_shape}"
                     )
 
-            copy_np_data(model_parameters.tensors[g.params.symbols[i]], data_np)
+            copy_np_data(
+                model_parameters.tensors.mut_view[dtype](g.params.symbols[i]),
+                data_np,
+            )
         else:
             raise Error("Unsupported data type")
 
@@ -250,7 +254,7 @@ def export_onnx_model(
 
     for i in range(len(g.params.symbols)):
         var tensor = g.params.symbols[i]
-        var tensor_np = to_numpy(model_parameters.tensors[tensor])
+        var tensor_np = to_numpy(model_parameters.tensors.view[dtype](tensor))
 
         var onnx_tensor_data = onnx_helper.make_tensor(
             name=String(tensor.name),

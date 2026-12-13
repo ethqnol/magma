@@ -55,9 +55,7 @@ def run_mojo[
     )
 
     var model = Model[graph]()
-    var optimizer = optim.Adam[graph](
-        model.parameters, lr=learning_rate.cast[dtype]()
-    )
+    var optimizer = optim.Adam[graph](model.parameters, lr=learning_rate)
 
     var losses = List[Scalar[dtype]]()
 

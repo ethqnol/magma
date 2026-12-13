@@ -4,7 +4,12 @@ from magma import Tensor, TensorShape, dtype, seed
 
 from .attributes import Attribute, AttributeVector
 from .node import Node
-from .ops import OP, dynamic_result_shape, static_result_shape
+from .ops import (
+    OP,
+    dynamic_result_shape,
+    static_result_dtype,
+    static_result_shape,
+)
 from .params import Param, ParamDict
 from .symbol import Symbol
 
@@ -16,14 +21,20 @@ struct Graph(Copyable, Movable):
     var outputs: List[Symbol]
     var loss_out: Optional[Symbol]
     var symbol_count: UInt32
+    var default_dtype: DType
+    var out_dtype: DType
+    var loss_dtype: DType
 
-    def __init__(out self):
+    def __init__(out self, default_dtype: DType = dtype):
         self.inputs = List[Symbol]()
         self.params = ParamDict()
         self.nodes = List[Node]()
         self.outputs = List[Symbol]()
         self.loss_out = None
         self.symbol_count = 0
+        self.default_dtype = default_dtype
+        self.out_dtype = default_dtype
+        self.loss_dtype = default_dtype
 
     def __init__(out self, *, deinit move: Self):
         self.inputs = move.inputs^
@@ -32,6 +43,9 @@ struct Graph(Copyable, Movable):
         self.outputs = move.outputs^
         self.loss_out = move.loss_out
         self.symbol_count = move.symbol_count
+        self.default_dtype = move.default_dtype
+        self.out_dtype = move.out_dtype
+        self.loss_dtype = move.loss_dtype
 
     def create_symbol(
         mut self,
@@ -40,9 +54,12 @@ struct Graph(Copyable, Movable):
         trainable: Bool = False,
         is_input: Bool = False,
         weight_decay: Bool = True,
+        dt: Optional[DType] = None,
     ) -> Symbol:
+        var sym_dt = dt.or_else(self.default_dtype)
+        var sym_trainable = trainable and sym_dt.is_floating_point()
         var symbol = Symbol(
-            self.symbol_count, dtype, shape, trainable, weight_decay
+            self.symbol_count, sym_dt, shape, sym_trainable, weight_decay
         )
         self.symbol_count += 1
 
@@ -56,9 +73,18 @@ struct Graph(Copyable, Movable):
 
         return symbol
 
-    def input(mut self, shape: TensorShape, trainable: Bool = False) -> Symbol:
+    def input(
+        mut self,
+        shape: TensorShape,
+        trainable: Bool = False,
+        dtype: Optional[DType] = None,
+    ) -> Symbol:
         return self.create_symbol(
-            shape, trainable=trainable, is_input=True, weight_decay=False
+            shape,
+            trainable=trainable,
+            is_input=True,
+            weight_decay=False,
+            dt=dtype,
         )
 
     def param(
@@ -67,9 +93,10 @@ struct Graph(Copyable, Movable):
         var init: Param,
         trainable: Bool = True,
         weight_decay: Bool = True,
+        dtype: Optional[DType] = None,
     ) -> Symbol:
         return self.create_symbol(
-            shape, init^, trainable, weight_decay=weight_decay
+            shape, init^, trainable, weight_decay=weight_decay, dt=dtype
         )
 
     def param(
@@ -77,27 +104,53 @@ struct Graph(Copyable, Movable):
         shape: TensorShape,
         trainable: Bool = True,
         weight_decay: Bool = True,
+        dtype: Optional[DType] = None,
     ) -> Symbol:
         return self.create_symbol(
-            shape, trainable=trainable, weight_decay=weight_decay
+            shape, trainable=trainable, weight_decay=weight_decay, dt=dtype
         )
 
-    def scalar(mut self, value: Scalar[dtype]) -> Symbol:
+    def scalar[dt: DType](mut self, value: Scalar[dt]) -> Symbol:
         return self.create_symbol(
-            TensorShape(1), Param(value), trainable=False, weight_decay=False
+            TensorShape(1),
+            Param.scalar(value),
+            trainable=False,
+            weight_decay=False,
+            dt=dt,
         )
 
-    def constant(
-        mut self, shape: TensorShape, var data: List[Scalar[dtype]]
+    def scalar(
+        mut self, value: Float64, dtype: Optional[DType] = None
     ) -> Symbol:
         return self.create_symbol(
-            shape, Param(data^), trainable=False, weight_decay=False
+            TensorShape(1),
+            Param.scalar(value),
+            trainable=False,
+            weight_decay=False,
+            dt=dtype,
+        )
+
+    def constant[
+        dt: DType
+    ](mut self, shape: TensorShape, data: List[Scalar[dt]]) -> Symbol:
+        return self.create_symbol(
+            shape, Param(data), trainable=False, weight_decay=False, dt=dt
+        )
+
+    def cast(mut self, operand: Symbol, target_dtype: DType) -> Symbol:
+        return self.op(
+            OP.CAST,
+            operand,
+            attributes=AttributeVector(Attribute("dtype", target_dtype)),
         )
 
     def out(mut self, symbol: Symbol):
+        if len(self.outputs) == 0:
+            self.out_dtype = symbol.dtype
         self.outputs.append(symbol)
 
     def loss(mut self, symbol: Symbol):
+        self.loss_dtype = symbol.dtype
         self.loss_out = symbol
 
     def op(
@@ -107,11 +160,15 @@ struct Graph(Copyable, Movable):
         attributes: AttributeVector = AttributeVector(),
     ) -> Symbol:
         var res_shape = static_result_shape(op, operands, attributes)
+        var res_dt = static_result_dtype(op, operands, attributes)
+        var res_trainable = (
+            self.result_trainable(operands) and res_dt.is_floating_point()
+        )
         var res = Symbol(
             self.symbol_count,
-            dtype,
+            res_dt,
             res_shape,
-            self.result_trainable(operands),
+            res_trainable,
         )
         self.symbol_count += 1
 
@@ -133,7 +190,7 @@ struct Graph(Copyable, Movable):
         return self.op(
             op,
             operand_1,
-            self.scalar(operand_2.cast[dtype]()),
+            self.scalar(operand_2, dtype=operand_1.dtype),
             attributes=attributes,
         )
 
@@ -146,18 +203,25 @@ struct Graph(Copyable, Movable):
     ) -> Symbol:
         return self.op(
             op,
-            self.scalar(operand_1.cast[dtype]()),
+            self.scalar(operand_1, dtype=operand_2.dtype),
             operand_2,
             attributes=attributes,
         )
 
     def create_symbols(
-        mut self, shapes: List[TensorShape], trainable: Bool = False
+        mut self,
+        shapes: List[TensorShape],
+        trainable: Bool = False,
+        dt: Optional[DType] = None,
     ) -> List[Symbol]:
+        var sym_dt = dt.or_else(self.default_dtype)
+        var sym_trainable = trainable and sym_dt.is_floating_point()
         var symbols = List[Symbol](capacity=len(shapes))
 
         for shape in shapes:
-            symbols.append(Symbol(self.symbol_count, dtype, shape, trainable))
+            symbols.append(
+                Symbol(self.symbol_count, sym_dt, shape, sym_trainable)
+            )
             self.symbol_count += 1
 
         return symbols^
@@ -175,8 +239,11 @@ struct Graph(Copyable, Movable):
         var attributes = AttributeVector(Attribute("dim", dim))
         var res_shape = dynamic_result_shape(OP.CONCAT, operands, attributes)[0]
         var res_shapes: List[TensorShape] = [res_shape]
+        var res_dt = operands[0].dtype
         var res_symbols = self.create_symbols(
-            res_shapes, self.result_trainable(operands)
+            res_shapes,
+            self.result_trainable(operands) and res_dt.is_floating_point(),
+            dt=res_dt,
         )
 
         var operand_list = List[Symbol](capacity=len(operands))
@@ -194,8 +261,10 @@ struct Graph(Copyable, Movable):
             Attribute("sections", TensorShape(sections)), Attribute("dim", dim)
         )
         var res_shapes = dynamic_result_shape(OP.SPLIT, operand, attributes)
-        var trainable = operand.trainable
-        var result_symbols = self.create_symbols(res_shapes, trainable)
+        var trainable = operand.trainable and operand.dtype.is_floating_point()
+        var result_symbols = self.create_symbols(
+            res_shapes, trainable, dt=operand.dtype
+        )
         var op_inputs: List[Symbol] = [operand]
         self.add_node(OP.SPLIT, op_inputs^, result_symbols.copy(), attributes)
         return result_symbols^

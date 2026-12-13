@@ -18,13 +18,16 @@ def Conv2d(
     """A 2D Convolution Layer."""
     var in_channels: Int = inputs.shape[1]
     var fan_in = Scalar[dtype](in_channels * kernel_size[0] * kernel_size[1])
-    var bound = q_sqrt(fan_in)
+    var bound = Float64(q_sqrt(fan_in))
     var weights = g.param(
         TensorShape(out_channels, in_channels, kernel_size[0], kernel_size[1]),
         init=Param("random_uniform", -bound, bound),
+        dtype=inputs.dtype,
     )
     var bias = g.param(
-        TensorShape(out_channels), init=Param("random_uniform", -bound, bound)
+        TensorShape(out_channels),
+        init=Param("random_uniform", -bound, bound),
+        dtype=inputs.dtype,
     )
 
     return g.op(

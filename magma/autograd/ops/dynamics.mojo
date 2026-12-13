@@ -1,7 +1,7 @@
 from std.algorithm.functional import vectorize
 from std.memory import unsafe_memcpy
 
-from magma import Symbol, Tensor, TensorShape, dtype, nelts
+from magma import MutTensorView, Symbol, Tensor, TensorShape, dtype, nelts_of
 from magma.autograd.attributes import Attribute, AttributeVector
 from magma.nn.model import Parameters
 
@@ -34,7 +34,8 @@ struct CONCAT:
 
     @staticmethod
     def forward[
-        attributes: AttributeVector
+        dt: DType,
+        attributes: AttributeVector,
     ](inputs: List[Symbol], outputs: List[Symbol], mut parameters: Parameters,):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
         var n_chunks = Self.calc_chunks(inputs[0].shape, dim)
@@ -45,10 +46,15 @@ struct CONCAT:
             chunks.append(inputs[i].shape.num_elements() // n_chunks)
             chunk_offsets.append(chunk_offsets[i] + chunks[i])
 
-        var out_ptr = parameters.tensors.mut_ptr(outputs[0])[].data()
+        # SAFETY: `outputs[0]` and `inputs[j]` are distinct symbols in `tensors`.
+        var out_ptr = parameters.tensors.unsafe_disjoint_mut_view[dt](
+            outputs[0]
+        ).data()
         for i in range(n_chunks):
             for j in range(len(inputs)):
-                var in_ptr = parameters.tensors.imm_ptr(inputs[j])[].data()
+                var in_ptr = parameters.tensors.unsafe_disjoint_imm_view[dt](
+                    inputs[j]
+                ).data()
                 unsafe_memcpy(
                     dest=out_ptr.unsafe_offset(
                         i * chunk_offsets[len(inputs)] + chunk_offsets[j]
@@ -59,11 +65,14 @@ struct CONCAT:
 
     @staticmethod
     def backward[
-        input_id: Int, attributes: AttributeVector
+        dt: DType,
+        //,
+        input_id: Int,
+        attributes: AttributeVector,
     ](
         inputs: List[Symbol],
         outputs: List[Symbol],
-        mut grad: Tensor[dtype],
+        grad: MutTensorView[dt, _],
         mut parameters: Parameters,
     ):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
@@ -76,7 +85,10 @@ struct CONCAT:
             chunk_offsets.append(chunk_offsets[i] + chunks[i])
 
         var grad_ptr = grad.data()
-        var out_ptr = parameters.grads[outputs[0]].data()
+        # SAFETY: `outputs[0]` is a distinct symbol from `inputs[input_id]` (`grad`).
+        var out_ptr = parameters.grads.unsafe_disjoint_imm_view[dt](
+            outputs[0]
+        ).data()
         var chunk_len = chunks[input_id]
         var total_chunk = chunk_offsets[len(inputs)]
         var in_offset = chunk_offsets[input_id]
@@ -90,7 +102,7 @@ struct CONCAT:
                     dst.unsafe_load[width=w](k) + src.unsafe_load[width=w](k),
                 )
 
-            vectorize[nelts](chunk_len, vec_add)
+            vectorize[nelts_of[dt]()](chunk_len, vec_add)
 
 
 struct SPLIT:
@@ -122,7 +134,8 @@ struct SPLIT:
 
     @staticmethod
     def forward[
-        attributes: AttributeVector
+        dt: DType,
+        attributes: AttributeVector,
     ](inputs: List[Symbol], outputs: List[Symbol], mut parameters: Parameters,):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
         var n_chunks = Self.calc_chunks(inputs[0].shape, dim)
@@ -133,10 +146,15 @@ struct SPLIT:
             chunks.append(outputs[i].shape.num_elements() // n_chunks)
             chunk_offsets.append(chunk_offsets[i] + chunks[i])
 
-        var in_ptr = parameters.tensors.imm_ptr(inputs[0])[].data()
+        # SAFETY: `inputs[0]` and `outputs[j]` are distinct symbols in `tensors`.
+        var in_ptr = parameters.tensors.unsafe_disjoint_imm_view[dt](
+            inputs[0]
+        ).data()
         for i in range(n_chunks):
             for j in range(len(outputs)):
-                var out_ptr = parameters.tensors.mut_ptr(outputs[j])[].data()
+                var out_ptr = parameters.tensors.unsafe_disjoint_mut_view[dt](
+                    outputs[j]
+                ).data()
                 unsafe_memcpy(
                     dest=out_ptr.unsafe_offset(i * chunks[j]),
                     src=in_ptr.unsafe_offset(
@@ -147,11 +165,14 @@ struct SPLIT:
 
     @staticmethod
     def backward[
-        input_id: Int, attributes: AttributeVector
+        dt: DType,
+        //,
+        input_id: Int,
+        attributes: AttributeVector,
     ](
         inputs: List[Symbol],
         outputs: List[Symbol],
-        mut grad: Tensor[dtype],
+        grad: MutTensorView[dt, _],
         mut parameters: Parameters,
     ):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
@@ -171,8 +192,9 @@ struct SPLIT:
                 var dst = grad_ptr.unsafe_offset(
                     i * total_chunk + chunk_offsets[j]
                 )
+                # SAFETY: `outputs[j]` is distinct from `inputs[0]` (`grad`).
                 var src = (
-                    parameters.grads.imm_ptr(outputs[j])[]
+                    parameters.grads.unsafe_disjoint_imm_view[dt](outputs[j])
                     .data()
                     .unsafe_offset(i * chunks[j])
                 )
@@ -184,4 +206,4 @@ struct SPLIT:
                         + src.unsafe_load[width=w](k),
                     )
 
-                vectorize[nelts](chunks[j], vec_add)
+                vectorize[nelts_of[dt]()](chunks[j], vec_add)

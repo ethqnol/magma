@@ -1,3 +1,4 @@
+from std.os import abort
 from std.utils.index import IndexList
 from std.utils.static_tuple import StaticTuple
 
@@ -16,6 +17,7 @@ struct AttributeType(Equatable, TrivialRegisterPassable, Writable):
     comptime STRING = AttributeType(3, "STRING")
     comptime INTS = AttributeType(4, "INTS")
     comptime FLOATS = AttributeType(5, "FLOATS")
+    comptime DTYPE = AttributeType(6, "DTYPE")
 
     var id: UInt8
     var name: Bytes[MAX_NAME_CHARS]
@@ -148,6 +150,15 @@ struct Attribute(TrivialRegisterPassable, Writable):
         self = Self(name, Float64(value))
         self.data_shape[0] = 1
 
+    def __init__(out self, name: String, value: DType):
+        self.data_shape = IndexList[MAX_RANK](0)
+        self.name = Bytes[MAX_NAME_CHARS](name)
+        self.data = scalar_to_bytes[DType.int64, MAX_DATA_BYTES](
+            _dtype_to_tag(value)
+        )
+        self.type = AttributeType.DTYPE
+        self.size = 1
+
     def write_to(self, mut writer: Some[Writer]):
         writer.write("Attribute(", self.name, ", ...)")
 
@@ -191,6 +202,10 @@ struct Attribute(TrivialRegisterPassable, Writable):
     def to_int(self) -> Int:
         return Int(self.to_scalar[DType.int64]())
 
+    @inline(.nodebug)
+    def to_dtype(self) -> DType:
+        return _tag_to_dtype(self.to_scalar[DType.int64]())
+
     def json(self) -> String:
         var result = '{"name": "' + String(self.name) + '", '
 
@@ -216,6 +231,9 @@ struct Attribute(TrivialRegisterPassable, Writable):
         elif self.type == AttributeType.INT:
             type_str = "INT"
             value_str = String(self.to_int())
+        elif self.type == AttributeType.DTYPE:
+            type_str = "DTYPE"
+            value_str = String(self.to_dtype())
         else:
             type_str = "UNKNOWN"
             value_str = "UNKNOWN"
@@ -223,3 +241,63 @@ struct Attribute(TrivialRegisterPassable, Writable):
         result += '"type": "' + type_str + '", ' + '"value": ' + value_str
 
         return result + "}"
+
+
+def _dtype_to_tag(dt: DType) -> Int64:
+    if dt == DType.bool:
+        return 0
+    elif dt == DType.int8:
+        return 1
+    elif dt == DType.int16:
+        return 2
+    elif dt == DType.int32:
+        return 3
+    elif dt == DType.int64:
+        return 4
+    elif dt == DType.uint8:
+        return 5
+    elif dt == DType.uint16:
+        return 6
+    elif dt == DType.uint32:
+        return 7
+    elif dt == DType.uint64:
+        return 8
+    elif dt == DType.float16:
+        return 9
+    elif dt == DType.bfloat16:
+        return 10
+    elif dt == DType.float32:
+        return 11
+    elif dt == DType.float64:
+        return 12
+    return -1
+
+
+def _tag_to_dtype(tag: Int64) -> DType:
+    if tag == 0:
+        return DType.bool
+    elif tag == 1:
+        return DType.int8
+    elif tag == 2:
+        return DType.int16
+    elif tag == 3:
+        return DType.int32
+    elif tag == 4:
+        return DType.int64
+    elif tag == 5:
+        return DType.uint8
+    elif tag == 6:
+        return DType.uint16
+    elif tag == 7:
+        return DType.uint32
+    elif tag == 8:
+        return DType.uint64
+    elif tag == 9:
+        return DType.float16
+    elif tag == 10:
+        return DType.bfloat16
+    elif tag == 11:
+        return DType.float32
+    elif tag == 12:
+        return DType.float64
+    abort("Invalid DType tag in Attribute")

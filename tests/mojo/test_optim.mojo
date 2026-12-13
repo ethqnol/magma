@@ -52,7 +52,7 @@ def test_adam_closed_form_non_simd() raises:
         opt.zero_grad()
         # Set heterogeneous per-element gradients to catch SIMD/tail bugs.
         for i in range(size):
-            model.parameters.grads[w_sym][i] = Scalar[dtype](0.25)
+            model.parameters.grads.mut_view(w_sym)[i] = Scalar[dtype](0.25)
         opt.step()
 
         var grad: Float64 = 0.25
@@ -64,7 +64,7 @@ def test_adam_closed_form_non_simd() raises:
 
         for i in range(size):
             assert_almost_equal(
-                model.parameters.tensors[w_sym][i],
+                model.parameters.tensors.view(w_sym)[i],
                 Scalar[dtype](p_exp),
                 atol=1e-6,
                 rtol=1e-6,
@@ -80,7 +80,9 @@ def test_optimizer_trait_zero_grad_and_heterogeneous_tails() raises:
     var opt = optim.Adam[g](model.parameters, lr=0.05)
 
     for i in range(size):
-        model.parameters.grads[w_sym][i] = Scalar[dtype](Float64(i + 1) * 0.1)
+        model.parameters.grads.mut_view(w_sym)[i] = Scalar[dtype](
+            Float64(i + 1) * 0.1
+        )
 
     run_generic_step(opt, Scalar[dtype](0.02))
     assert_equal(opt.get_lr(), Scalar[dtype](0.02))
@@ -89,7 +91,7 @@ def test_optimizer_trait_zero_grad_and_heterogeneous_tails() raises:
     # m_hat = g, v_hat = g^2 -> update = -lr * sign(g) = -0.02
     for i in range(size):
         assert_almost_equal(
-            model.parameters.tensors[w_sym][i],
+            model.parameters.tensors.view(w_sym)[i],
             Scalar[dtype](0.98),
             atol=1e-6,
             rtol=1e-6,
@@ -97,7 +99,7 @@ def test_optimizer_trait_zero_grad_and_heterogeneous_tails() raises:
 
     opt.zero_grad()
     for i in range(size):
-        assert_equal(model.parameters.grads[w_sym][i], Scalar[dtype](0.0))
+        assert_equal(model.parameters.grads.view(w_sym)[i], Scalar[dtype](0.0))
 
 
 def main() raises:
