@@ -22,7 +22,7 @@ comptime AxisActivation = def(
     mut g: Graph, input: Symbol, axis: Int
 ) thin -> Symbol
 comptime LeakyReLUActivation = def(
-    mut g: Graph, input: Symbol, negative_slope: Scalar[dtype]
+    mut g: Graph, input: Symbol, negative_slope: Float64
 ) thin -> Symbol
 
 
@@ -41,7 +41,7 @@ def create_graph[
 def create_graph[
     shape: TensorShape,
     func: LeakyReLUActivation,
-    negative_slope: Scalar[dtype],
+    negative_slope: Float64,
 ]() -> Graph:
     var g = Graph()
     var x = g.input(shape)
@@ -77,7 +77,7 @@ def check_graph[
     shape: TensorShape,
     func: LeakyReLUActivation,
     nodes: Int,
-    negative_slope: Scalar[dtype],
+    negative_slope: Float64,
 ](input: Tensor[dtype], expected: Tensor[dtype]) raises:
     comptime graph = create_graph[shape, func, negative_slope]()
 
@@ -158,7 +158,7 @@ def test_RELU() raises:
 
 
 def test_LEAKYRELU() raises:
-    comptime negative_slope = Float32(0.1)
+    comptime negative_slope: Float64 = 0.1
 
     comptime shape = TensorShape(2, 3)
     comptime nodes = 1
@@ -172,7 +172,7 @@ def test_LEAKYRELU() raises:
 
     for i in range(6):
         var v = Scalar[dtype](i - 3)
-        expected[i] = v if i - 3 > 0 else negative_slope * v
+        expected[i] = v if i - 3 > 0 else Scalar[dtype](negative_slope) * v
 
     check_graph[shape, LeakyReLU, nodes, negative_slope](input, expected)
 

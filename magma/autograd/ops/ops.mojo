@@ -7,6 +7,7 @@ from ..attributes import AttributeVector
 from ..symbol import Symbol
 from .basics import (
     ADD,
+    CAST,
     DIV,
     DOT,
     EXP,
@@ -67,6 +68,7 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime SPLIT = OP(24, "SPLIT", dynamic=True)
     comptime SLICE = OP(25, "SLICE")
     comptime LEAKYRELU = OP(28, "LEAKYRELU")
+    comptime CAST = OP(29, "CAST")
 
     var id: UInt8
     var name: Bytes[16]
@@ -145,9 +147,20 @@ def static_result_shape(
         return UNSQUEEZE.result_shape(t1_shape, attributes)
     elif op == OP.SLICE:
         return SLICE.result_shape(t1_shape, attributes)
+    elif op == OP.CAST:
+        return CAST.result_shape(t1_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1)
+
+
+def static_result_dtype(
+    op: OP, operands: VariadicList[Symbol, ...], attributes: AttributeVector
+) -> DType:
+    """Resolve output DType for an operator node."""
+    if op == OP.CAST:
+        return attributes["dtype"].value().to_dtype()
+    return operands[0].dtype
 
 
 def static_result_shape(
@@ -371,14 +384,15 @@ def forward_op[
 
 
 def forward_op[
+    dt: DType,
     op: OP,
     attributes: AttributeVector,
 ](inputs: List[Symbol], outputs: List[Symbol], mut parameters: Parameters,):
     """Forward pass for dynamic operators."""
     comptime if op == OP.CONCAT:
-        CONCAT.forward[attributes](inputs, outputs, parameters)
+        CONCAT.forward[dt, attributes](inputs, outputs, parameters)
     elif op == OP.SPLIT:
-        SPLIT.forward[attributes](inputs, outputs, parameters)
+        SPLIT.forward[dt, attributes](inputs, outputs, parameters)
     else:
         print("[ERROR] Operator not found.")
 

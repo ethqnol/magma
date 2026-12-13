@@ -1,8 +1,17 @@
 from std.algorithm.functional import vectorize
 from std.math import sqrt
-from max.algorithm import parallelize
 
-from magma import Graph, Symbol, Tensor, TensorShape, dtype, nelts
+from magma import (
+    Graph,
+    ImmPointer,
+    MutPointer,
+    Symbol,
+    Tensor,
+    TensorShape,
+    accum_dtype,
+    dtype,
+    nelts_of,
+)
 from magma.utils.collection import Collection
 
 from .model import Parameters
@@ -33,10 +42,72 @@ def get_trainable_parameters(g: Graph) -> List[Symbol]:
     var trainable_parameters = List[Symbol]()
 
     for i in range(len(g.params)):
-        if g.params.symbols[i].trainable:
-            trainable_parameters.append(g.params.symbols[i])
+        var sym = g.params.symbols[i]
+        if sym.trainable and sym.dtype.is_floating_point():
+            trainable_parameters.append(sym)
 
     return trainable_parameters^
+
+
+def _adam_step_param[
+    p_dt: DType,
+    acc_dt: DType,
+    n: Int,
+](
+    m_data: MutPointer[Scalar[acc_dt], _],
+    r_data: MutPointer[Scalar[acc_dt], _],
+    g_data: ImmPointer[Scalar[p_dt], _],
+    p_data: MutPointer[Scalar[p_dt], _],
+    lr_f64: Float64,
+    beta1_f64: Float64,
+    beta2_f64: Float64,
+    epsilon_f64: Float64,
+    iter: Int,
+):
+    comptime if p_dt.is_floating_point() and acc_dt.is_floating_point():
+        var lr_a = Scalar[acc_dt](lr_f64)
+        var beta1_a = Scalar[acc_dt](beta1_f64)
+        var beta2_a = Scalar[acc_dt](beta2_f64)
+        var eps_a = Scalar[acc_dt](epsilon_f64)
+        var one_minus_b1 = Scalar[acc_dt](1.0 - beta1_f64)
+        var one_minus_b2 = Scalar[acc_dt](1.0 - beta2_f64)
+        var inv_bc1 = Scalar[acc_dt](1.0 / (1.0 - beta1_f64**iter))
+        var inv_bc2 = Scalar[acc_dt](1.0 / (1.0 - beta2_f64**iter))
+
+        def v_step[
+            w: Int
+        ](j: Int) {
+            imm m_data,
+            imm r_data,
+            imm g_data,
+            imm p_data,
+            imm lr_a,
+            imm beta1_a,
+            imm beta2_a,
+            imm eps_a,
+            imm one_minus_b1,
+            imm one_minus_b2,
+            imm inv_bc1,
+            imm inv_bc2,
+        }:
+            var momentum_grads = m_data.unsafe_load[width=w](j)
+            var rms_grads = r_data.unsafe_load[width=w](j)
+            var grads = g_data.unsafe_load[width=w](j).cast[acc_dt]()
+            var params = p_data.unsafe_load[width=w](j).cast[acc_dt]()
+
+            momentum_grads = beta1_a * momentum_grads + one_minus_b1 * grads
+            m_data.unsafe_store(j, momentum_grads)
+
+            rms_grads = beta2_a * rms_grads + one_minus_b2 * grads * grads
+            r_data.unsafe_store(j, rms_grads)
+
+            var m_hat = momentum_grads * inv_bc1
+            var r_hat = rms_grads * inv_bc2
+
+            params = params - lr_a * (m_hat / (sqrt(r_hat) + eps_a))
+            p_data.unsafe_store(j, params.cast[p_dt]())
+
+        vectorize[nelts_of[acc_dt]()](n, v_step)
 
 
 struct Adam[
@@ -47,12 +118,10 @@ struct Adam[
 ](Copyable, Movable, Optimizer):
     var parameters: MutPointer[Parameters, Self.origin]
 
-    var lr: Scalar[dtype]
-    var beta1: Scalar[dtype]
-    var beta2: Scalar[dtype]
+    var lr_f64: Float64
     var beta1_f64: Float64
     var beta2_f64: Float64
-    var epsilon: Scalar[dtype]
+    var epsilon_f64: Float64
     var iter: Int
 
     var rms_grads: Collection
@@ -61,19 +130,17 @@ struct Adam[
     def __init__(
         out self,
         ref[Self.origin] parameters: Parameters,
-        lr: Scalar[dtype] = 0.001,
+        lr: Float64 = 0.001,
         beta1: Float64 = 0.9,
         beta2: Float64 = 0.999,
-        epsilon: Scalar[dtype] = 1e-8,
+        epsilon: Float64 = 1e-8,
     ):
         self.parameters = Pointer(to=parameters)
 
-        self.lr = lr
+        self.lr_f64 = lr
         self.beta1_f64 = beta1
         self.beta2_f64 = beta2
-        self.beta1 = Scalar[dtype](beta1)
-        self.beta2 = Scalar[dtype](beta2)
-        self.epsilon = epsilon
+        self.epsilon_f64 = epsilon
         self.iter = 0
 
         self.rms_grads = Collection(
@@ -87,11 +154,11 @@ struct Adam[
 
     def get_lr(self) -> Scalar[dtype]:
         """Return the current learning rate."""
-        return self.lr
+        return Scalar[dtype](self.lr_f64)
 
     def set_lr(mut self, lr: Scalar[dtype]):
         """Update the current learning rate."""
-        self.lr = lr
+        self.lr_f64 = Float64(lr)
 
     def zero_grad(mut self):
         """Set all gradients to zero."""
@@ -101,98 +168,36 @@ struct Adam[
         """Update model parameters."""
         self.iter += 1
 
-        var lr = self.lr
-        var beta1 = self.beta1
-        var beta2 = self.beta2
-        var eps = self.epsilon
-        var one_minus_b1 = Scalar[dtype](1.0 - self.beta1_f64)
-        var one_minus_b2 = Scalar[dtype](1.0 - self.beta2_f64)
-        var inv_bc1 = Scalar[dtype](1.0 / (1.0 - self.beta1_f64**self.iter))
-        var inv_bc2 = Scalar[dtype](1.0 / (1.0 - self.beta2_f64**self.iter))
+        comptime for i in range(len(Self.trainable_parameters)):
+            comptime param = Self.trainable_parameters[i]
+            comptime p_dt = param.dtype
+            comptime acc_dt = accum_dtype[p_dt]()
 
-        var trainable_params = materialize[Self.trainable_parameters]()
-        var tp_ptr = trainable_params.unsafe_ptr()
-
-        var mom_ptr_ref = Pointer(to=self.momentum_grads)
-        var rms_ptr_ref = Pointer(to=self.rms_grads)
-        var grad_ptr_ref = Pointer(to=self.parameters[].grads)
-        var param_ptr_ref = Pointer(to=self.parameters[].tensors)
-
-        def p_step(
-            i: Int,
-        ) {
-            imm tp_ptr,
-            imm mom_ptr_ref,
-            imm rms_ptr_ref,
-            imm grad_ptr_ref,
-            imm param_ptr_ref,
-            imm lr,
-            imm beta1,
-            imm beta2,
-            imm eps,
-            imm one_minus_b1,
-            imm one_minus_b2,
-            imm inv_bc1,
-            imm inv_bc2,
-        }:
-            var param = tp_ptr[unsafe_offset=i]
-            # SAFETY: Trainable parameter symbols are distinct across tasks.
-            var m_data = (
-                mom_ptr_ref[].unsafe_disjoint_mut_view[dtype](param).data()
-            )
-            var r_data = (
-                rms_ptr_ref[].unsafe_disjoint_mut_view[dtype](param).data()
-            )
-            var g_data = (
-                grad_ptr_ref[].unsafe_disjoint_imm_view[dtype](param).data()
-            )
-            var p_data = (
-                param_ptr_ref[].unsafe_disjoint_mut_view[dtype](param).data()
-            )
-
-            def v_step[
-                w: Int
-            ](
-                j: Int,
-            ) {
-                imm m_data,
-                imm r_data,
-                imm g_data,
-                imm p_data,
-                imm lr,
-                imm beta1,
-                imm beta2,
-                imm eps,
-                imm one_minus_b1,
-                imm one_minus_b2,
-                imm inv_bc1,
-                imm inv_bc2,
-            }:
-                var momentum_grads = m_data.unsafe_load[width=w](j)
-                var rms_grads = r_data.unsafe_load[width=w](j)
-                var grads = g_data.unsafe_load[width=w](j)
-                var params = p_data.unsafe_load[width=w](j)
-
-                momentum_grads = beta1 * momentum_grads + one_minus_b1 * grads
-                m_data.unsafe_store(j, momentum_grads)
-
-                rms_grads = beta2 * rms_grads + one_minus_b2 * grads * grads
-                r_data.unsafe_store(j, rms_grads)
-
-                var m_hat = momentum_grads * inv_bc1
-                var r_hat = rms_grads * inv_bc2
-
-                params = params - lr * (m_hat / (sqrt(r_hat) + eps))
-                p_data.unsafe_store(j, params)
-
-            vectorize[nelts](param.shape.num_elements(), v_step)
-
-        parallelize(p_step, len(trainable_params))
-        _ = trainable_params^
+            comptime if p_dt.is_floating_point() and acc_dt.is_floating_point():
+                # SAFETY: Each collection (`momentum_grads`, `rms_grads`, `grads`, `tensors`) is accessed for one disjoint symbol at a time.
+                _adam_step_param[p_dt, acc_dt, param.shape.num_elements()](
+                    self.momentum_grads.unsafe_disjoint_mut_view[acc_dt](
+                        param
+                    ).data(),
+                    self.rms_grads.unsafe_disjoint_mut_view[acc_dt](
+                        param
+                    ).data(),
+                    self.parameters[]
+                    .grads.unsafe_disjoint_imm_view[p_dt](param)
+                    .data(),
+                    self.parameters[]
+                    .tensors.unsafe_disjoint_mut_view[p_dt](param)
+                    .data(),
+                    self.lr_f64,
+                    self.beta1_f64,
+                    self.beta2_f64,
+                    self.epsilon_f64,
+                    self.iter,
+                )
 
     def allocate_rms_and_momentum(mut self):
-        var trainable_params = materialize[Self.trainable_parameters]()
-        for i in range(len(trainable_params)):
-            var param = trainable_params[i]
-            self.rms_grads.append(Tensor[dtype](param.shape), param)
-            self.momentum_grads.append(Tensor[dtype](param.shape), param)
+        comptime for i in range(len(Self.trainable_parameters)):
+            comptime param = Self.trainable_parameters[i]
+            comptime acc_dt = accum_dtype[param.dtype]()
+            self.rms_grads.append_zero(param.shape, acc_dt, param)
+            self.momentum_grads.append_zero(param.shape, acc_dt, param)

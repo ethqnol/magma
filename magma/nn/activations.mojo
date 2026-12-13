@@ -7,7 +7,7 @@ def ReLU(mut g: Graph, input: Symbol) -> Symbol:
 
 
 def LeakyReLU(
-    mut g: Graph, input: Symbol, negative_slope: Scalar[dtype]
+    mut g: Graph, input: Symbol, negative_slope: Float64 = 0.01
 ) -> Symbol:
     return g.op(
         OP.LEAKYRELU,

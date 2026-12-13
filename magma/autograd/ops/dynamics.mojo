@@ -34,7 +34,8 @@ struct CONCAT:
 
     @staticmethod
     def forward[
-        attributes: AttributeVector
+        dt: DType,
+        attributes: AttributeVector,
     ](inputs: List[Symbol], outputs: List[Symbol], mut parameters: Parameters,):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
         var n_chunks = Self.calc_chunks(inputs[0].shape, dim)
@@ -46,12 +47,12 @@ struct CONCAT:
             chunk_offsets.append(chunk_offsets[i] + chunks[i])
 
         # SAFETY: `outputs[0]` and `inputs[j]` are distinct symbols in `tensors`.
-        var out_ptr = parameters.tensors.unsafe_disjoint_mut_view[dtype](
+        var out_ptr = parameters.tensors.unsafe_disjoint_mut_view[dt](
             outputs[0]
         ).data()
         for i in range(n_chunks):
             for j in range(len(inputs)):
-                var in_ptr = parameters.tensors.unsafe_disjoint_imm_view[dtype](
+                var in_ptr = parameters.tensors.unsafe_disjoint_imm_view[dt](
                     inputs[j]
                 ).data()
                 unsafe_memcpy(
@@ -133,7 +134,8 @@ struct SPLIT:
 
     @staticmethod
     def forward[
-        attributes: AttributeVector
+        dt: DType,
+        attributes: AttributeVector,
     ](inputs: List[Symbol], outputs: List[Symbol], mut parameters: Parameters,):
         comptime dim = attributes["dim"].or_else(Attribute("dim", 0)).to_int()
         var n_chunks = Self.calc_chunks(inputs[0].shape, dim)
@@ -145,14 +147,14 @@ struct SPLIT:
             chunk_offsets.append(chunk_offsets[i] + chunks[i])
 
         # SAFETY: `inputs[0]` and `outputs[j]` are distinct symbols in `tensors`.
-        var in_ptr = parameters.tensors.unsafe_disjoint_imm_view[dtype](
+        var in_ptr = parameters.tensors.unsafe_disjoint_imm_view[dt](
             inputs[0]
         ).data()
         for i in range(n_chunks):
             for j in range(len(outputs)):
-                var out_ptr = parameters.tensors.unsafe_disjoint_mut_view[
-                    dtype
-                ](outputs[j]).data()
+                var out_ptr = parameters.tensors.unsafe_disjoint_mut_view[dt](
+                    outputs[j]
+                ).data()
                 unsafe_memcpy(
                     dest=out_ptr.unsafe_offset(i * chunks[j]),
                     src=in_ptr.unsafe_offset(

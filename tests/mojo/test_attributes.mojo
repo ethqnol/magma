@@ -117,5 +117,23 @@ def test_attribute_scalar() raises:
     test_attribute_big_scalar()
 
 
+def test_attribute_dtype() raises:
+    comptime a_f64 = Attribute(name="dtype", value=DType.float64)
+    comptime a_f32 = Attribute(name="dtype", value=DType.float32)
+    comptime a_bf16 = Attribute(name="dtype", value=DType.bfloat16)
+    comptime a_f16 = Attribute(name="dtype", value=DType.float16)
+    comptime a_i32 = Attribute(name="dtype", value=DType.int32)
+    comptime a_i64 = Attribute(name="dtype", value=DType.int64)
+    comptime a_bool = Attribute(name="dtype", value=DType.bool)
+
+    assert_true(a_f64.to_dtype() == DType.float64)
+    assert_true(a_f32.to_dtype() == DType.float32)
+    assert_true(a_bf16.to_dtype() == DType.bfloat16)
+    assert_true(a_f16.to_dtype() == DType.float16)
+    assert_true(a_i32.to_dtype() == DType.int32)
+    assert_true(a_i64.to_dtype() == DType.int64)
+    assert_true(a_bool.to_dtype() == DType.bool)
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

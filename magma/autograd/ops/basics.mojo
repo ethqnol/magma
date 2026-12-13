@@ -1110,3 +1110,68 @@ struct FMA:
             vectorize[width](ug_shape.num_elements(), vec_fma_bw1)
         else:
             accumulate_op[add](grad, ug)
+
+
+struct CAST:
+    """Element-wise dtype cast operator."""
+
+    @staticmethod
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
+        return t1_shape
+
+    @staticmethod
+    def forward[
+        src_dt: DType,
+        dst_dt: DType,
+        //,
+        t1_shape: TensorShape,
+    ](res: MutTensorView[dst_dt, _], t1: ImmTensorView[src_dt, _]):
+        """Forward pass of element-wise cast."""
+        var n = t1_shape.num_elements()
+        comptime if src_dt == dst_dt:
+            unsafe_memcpy(
+                dest=res.data().unsafe_bitcast[Scalar[src_dt]](),
+                src=t1.data(),
+                count=n,
+            )
+        elif src_dt == DType.bool:
+            for i in range(n):
+                res[i] = Scalar[dst_dt](1) if t1[i] else Scalar[dst_dt](0)
+        elif dst_dt == DType.bool:
+            for i in range(n):
+                res[i] = Scalar[dst_dt](t1[i] != 0)
+        else:
+            var res_ptr = res.data()
+            var t1_ptr = t1.data()
+            comptime width = min(nelts_of[src_dt](), nelts_of[dst_dt]())
+
+            def vec_cast[w: Int](i: Int) {imm res_ptr, imm t1_ptr}:
+                res_ptr.unsafe_store(
+                    i, t1_ptr.unsafe_load[width=w](i).cast[dst_dt]()
+                )
+
+            vectorize[width](n, vec_cast)
+
+    @staticmethod
+    def backward[
+        src_dt: DType,
+        dst_dt: DType,
+        //,
+        ug_shape: TensorShape,
+        t1_shape: TensorShape,
+    ](ug: ImmTensorView[dst_dt, _], grad: MutTensorView[src_dt, _]):
+        """Backward pass of element-wise cast."""
+        comptime if src_dt.is_floating_point() and dst_dt.is_floating_point():
+            var n = ug_shape.num_elements()
+            var grad_ptr = grad.data()
+            var ug_ptr = ug.data()
+            comptime width = min(nelts_of[src_dt](), nelts_of[dst_dt]())
+
+            def vec_cast_bw[w: Int](i: Int) {imm grad_ptr, imm ug_ptr}:
+                grad_ptr.unsafe_store(
+                    i,
+                    grad_ptr.unsafe_load[width=w](i)
+                    + ug_ptr.unsafe_load[width=w](i).cast[src_dt](),
+                )
+
+            vectorize[width](n, vec_cast_bw)
