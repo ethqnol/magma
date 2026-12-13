@@ -1,30 +1,47 @@
 from std.math import sqrt
 
-from magma import Tensor, TensorShape, dtype
+from magma import Tensor, TensorShape
 from magma.utils.rand_utils import rand_normal, rand_uniform
 
 
-def initialize_tensor(
-    shape: TensorShape, type: String, data: List[Scalar[dtype]]
-) -> Tensor[dtype]:
-    if type == "random_uniform":
-        var low = data[0]
-        var high = data[1]
-        var t = Tensor[dtype](shape)
-        rand_uniform(t, low=low, high=high)
-        return t^
-    elif type == "random_normal":
-        var mean = data[0].cast[DType.float64]()
-        var std = data[1].cast[DType.float64]()
-        var t = Tensor[dtype](shape)
-        rand_normal(t, mean=mean, std=std)
-        return t^
+def initialize_tensor[
+    dt: DType = DType.float32
+](shape: TensorShape, type: String, data: List[Scalar[dt]]) -> Tensor[dt]:
+    """Initialize a tensor of dtype `dt` from typed scalar arguments."""
+    var f64_data = List[Float64](capacity=len(data))
+    for i in range(len(data)):
+        f64_data.append(Float64(data[i]))
+    return initialize_tensor[dt](shape, type, f64_data)
+
+
+def initialize_tensor[
+    dt: DType = DType.float32
+](shape: TensorShape, type: String, data: List[Float64]) -> Tensor[dt]:
+    """Initialize a tensor of dtype `dt` from Float64 initializer specs."""
+    comptime if dt.is_floating_point():
+        if type == "random_uniform":
+            var low = Scalar[dt](data[0])
+            var high = Scalar[dt](data[1])
+            var t = Tensor[dt](shape)
+            rand_uniform(t, low=low, high=high)
+            return t^
+        elif type == "random_normal":
+            var mean = data[0]
+            var std = data[1]
+            var t = Tensor[dt](shape)
+            rand_normal(t, mean=mean, std=std)
+            return t^
+        else:
+            print("[ERROR] Unsupported initialization type: " + type)
+            return Tensor[dt]()
     else:
-        print("[ERROR] Unsupported initialization type: " + type)
-        return Tensor[dtype]()
+        print(t"[ERROR] Cannot initialize non-floating dtype {dt} with {type}")
+        return Tensor[dt]()
 
 
-def calculate_fan(shape: TensorShape, mode: String) -> Scalar[dtype]:
+def calculate_fan[
+    dt: DType = DType.float32
+](shape: TensorShape, mode: String) -> Scalar[dt]:
     """Calculate the fan-in and fan-out of any tensor."""
     if shape.rank() < 2:
         print(
@@ -43,6 +60,6 @@ def calculate_fan(shape: TensorShape, mode: String) -> Scalar[dtype]:
     var fan_out = num_output_fmaps * receptive_field_size
 
     if mode == "fan_in":
-        return Scalar[dtype](fan_in)
+        return Scalar[dt](fan_in)
     else:
-        return Scalar[dtype](fan_out)
+        return Scalar[dt](fan_out)

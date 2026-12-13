@@ -3,16 +3,18 @@ from std.memory import bitcast
 from std.random import rand, randn
 from std.utils.static_tuple import StaticTuple
 
-from magma import Tensor, nelts
+from magma import MutTensorView, nelts_of
 
 
 @always_inline
 def rand_uniform[
-    dtype: DType
-](mut res: Tensor[dtype], low: Scalar[dtype], high: Scalar[dtype]):
+    dt: DType, //
+](
+    res: MutTensorView[dt, _], low: Scalar[dt], high: Scalar[dt]
+) where dt.is_floating_point():
     var scale = high - low
 
-    rand[dtype](res.data(), res.num_elements())
+    rand[dt](res.data(), res.num_elements())
 
     var res_ptr = res.data()
 
@@ -21,14 +23,16 @@ def rand_uniform[
             idx, res_ptr.unsafe_load[width=w](idx).fma(scale, low)
         )
 
-    vectorize[nelts](res.num_elements(), vecscale)
+    vectorize[nelts_of[dt]()](res.num_elements(), vecscale)
 
 
 @always_inline
 def rand_normal[
-    dtype: DType
-](mut res: Tensor[dtype], mean: Float64, std: Float64):
-    randn[dtype](res.data(), res.num_elements(), mean, std**2)
+    dt: DType, //
+](
+    res: MutTensorView[dt, _], mean: Float64, std: Float64
+) where dt.is_floating_point():
+    randn[dt](res.data(), res.num_elements(), mean, std**2)
 
 
 struct MersenneTwister(TrivialRegisterPassable):

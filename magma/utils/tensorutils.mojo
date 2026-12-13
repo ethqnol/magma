@@ -4,19 +4,27 @@ from std.utils.index import IndexList
 from std.utils.numerics import min_finite
 from max.algorithm import parallelize
 
-from magma import Tensor, TensorShape, dtype, nelts
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    Tensor,
+    TensorShape,
+    accum_dtype,
+    nelts_of,
+)
 from magma.nn.tensor import MAX_RANK
 from magma.utils.math_util import add, div, max_simd, mul, sub
 
 
 @always_inline
-def fill[dtype: DType](mut t: Tensor[dtype], val: Scalar[dtype]):
+def fill[dt: DType, //](t: MutTensorView[dt, _], val: Scalar[dt]):
+    """Fill all elements of `t` with scalar `val`."""
     var t_ptr = t.data()
 
     def fill_vec[w: Int](idx: Int) {imm t_ptr, imm val}:
-        t_ptr.unsafe_store(idx, SIMD[dtype, w](val))
+        t_ptr.unsafe_store(idx, SIMD[dt, w](val))
 
-    vectorize[nelts](t.num_elements(), fill_vec)
+    vectorize[nelts_of[dt]()](t.num_elements(), fill_vec)
 
 
 # ----- Functions to access positions in tensor data -----
@@ -99,52 +107,66 @@ def broadcast_calculate_strides[
 # ----- Element-wise unary operations -----
 @always_inline
 def elwise_transform[
+    dt: DType,
+    //,
     func: def[dtype: DType, width: SIMDLength, //](
         x: SIMD[dtype, width]
     ) thin -> SIMD[dtype, width] where dtype.is_floating_point(),
-](mut res: Tensor[dtype], t: Tensor[dtype]):
+](
+    res: MutTensorView[dt, _], t: ImmTensorView[dt, _]
+) where dt.is_floating_point():
     var res_ptr = res.data()
     var t_ptr = t.data()
 
     def vecmath[w: Int](idx: Int) {imm res_ptr, imm t_ptr}:
         res_ptr.unsafe_store(idx, func(t_ptr.unsafe_load[width=w](idx)))
 
-    vectorize[nelts](t.num_elements(), vecmath)
+    vectorize[nelts_of[dt]()](t.num_elements(), vecmath)
 
 
 def elwise_transform[
+    dt: DType,
+    //,
     func: def[dtype: DType, width: SIMDLength, //](
         x: SIMD[dtype, width]
     ) thin -> SIMD[dtype, width] where dtype.is_floating_point(),
-](mut t: Tensor[dtype]):
+](t: MutTensorView[dt, _]) where dt.is_floating_point():
     var t_ptr = t.data()
 
     def vecmath[w: Int](idx: Int) {imm t_ptr}:
         t_ptr.unsafe_store(idx, func(t_ptr.unsafe_load[width=w](idx)))
 
-    vectorize[nelts](t.num_elements(), vecmath)
+    vectorize[nelts_of[dt]()](t.num_elements(), vecmath)
 
 
 # ----- Element-wise binary operations -----
 @always_inline
-def elwise_pow(mut res: Tensor[dtype], t: Tensor[dtype], x: Int):
+def elwise_pow[
+    dt: DType, //
+](res: MutTensorView[dt, _], t: ImmTensorView[dt, _], x: Int):
     var res_ptr = res.data()
     var t_ptr = t.data()
 
     def vecpow[w: Int](idx: Int) {imm res_ptr, imm t_ptr, imm x}:
         res_ptr.unsafe_store(idx, t_ptr.unsafe_load[width=w](idx) ** x)
 
-    vectorize[nelts](t.num_elements(), vecpow)
+    vectorize[nelts_of[dt]()](t.num_elements(), vecpow)
 
 
 @always_inline
 def elwise_op[
+    dt: DType,
+    //,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
+](
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+):
     comptime broadcast: Bool = (t1_shape != t2_shape)
     comptime is_scalar: Bool = (t2_shape == TensorShape(1))
 
@@ -161,10 +183,16 @@ def elwise_op[
 
 @always_inline
 def elwise_op[
+    dt: DType,
+    //,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
+](
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+):
     """Element-wise operation on two tensors of equal shape."""
     var res_ptr = res.data()
     var t1_ptr = t1.data()
@@ -173,59 +201,69 @@ def elwise_op[
     def vecmath[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm t2_ptr}:
         res_ptr.unsafe_store(
             idx,
-            func[dtype, w](
+            func[dt, w](
                 t1_ptr.unsafe_load[width=w](idx),
                 t2_ptr.unsafe_load[width=w](idx),
             ),
         )
 
-    vectorize[nelts](t1.num_elements(), vecmath)
+    vectorize[nelts_of[dt]()](t1.num_elements(), vecmath)
 
 
 @always_inline
 def elwise_op[
+    dt: DType,
+    //,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], t1: Tensor[dtype], a: Scalar[dtype]):
+](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _], a: Scalar[dt]):
     """Element-wise operation on a tensor and a scalar."""
     var res_ptr = res.data()
     var t1_ptr = t1.data()
 
     def vecmath[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm a}:
         res_ptr.unsafe_store(
-            idx, func[dtype, w](t1_ptr.unsafe_load[width=w](idx), a)
+            idx, func[dt, w](t1_ptr.unsafe_load[width=w](idx), a)
         )
 
-    vectorize[nelts](t1.num_elements(), vecmath)
+    vectorize[nelts_of[dt]()](t1.num_elements(), vecmath)
 
 
 @always_inline
 def elwise_op[
+    dt: DType,
+    //,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], a: Scalar[dtype], t1: Tensor[dtype]):
+](res: MutTensorView[dt, _], a: Scalar[dt], t1: ImmTensorView[dt, _]):
     """Element-wise operation on a scalar and a tensor."""
     var res_ptr = res.data()
     var t1_ptr = t1.data()
 
     def vecmath[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm a}:
         res_ptr.unsafe_store(
-            idx, func[dtype, w](a, t1_ptr.unsafe_load[width=w](idx))
+            idx, func[dt, w](a, t1_ptr.unsafe_load[width=w](idx))
         )
 
-    vectorize[nelts](t1.num_elements(), vecmath)
+    vectorize[nelts_of[dt]()](t1.num_elements(), vecmath)
 
 
 def broadcast_elwise_op[
+    dt: DType,
+    //,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     res_shape: TensorShape,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
+](
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+):
     comptime size = res_shape.rank()
     comptime strides1 = broadcast_calculate_strides[size, t1_shape, res_shape]()
     comptime strides2 = broadcast_calculate_strides[size, t2_shape, res_shape]()
@@ -240,7 +278,7 @@ def broadcast_elwise_op[
 
         res_ptr.unsafe_store(
             i,
-            func[dtype, w](
+            func[dt, w](
                 t1_ptr.unsafe_load[width=w](index1),
                 t2_ptr.unsafe_load[width=w](index2),
             ),
@@ -251,12 +289,14 @@ def broadcast_elwise_op[
 
 @always_inline
 def accumulate_op[
+    dt: DType,
+    //,
     res_shape: TensorShape,
     t1_shape: TensorShape,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], t1: Tensor[dtype]):
+](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]):
     comptime if res_shape == t1_shape:
         accumulate_op[func](res, t1)
         return
@@ -271,7 +311,7 @@ def accumulate_op[
         var index1 = get_real_index[size, strides1, res_shape](i)
         res_ptr.unsafe_store(
             i,
-            func[dtype, w](
+            func[dt, w](
                 res_ptr.unsafe_load[width=w](i),
                 t1_ptr.unsafe_load[width=w](index1),
             ),
@@ -282,50 +322,56 @@ def accumulate_op[
 
 @always_inline
 def accumulate_op[
+    dt: DType,
+    //,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], t: Tensor[dtype]):
+](res: MutTensorView[dt, _], t: ImmTensorView[dt, _]):
     var res_ptr = res.data()
     var t_ptr = t.data()
 
     def vecmath[w: Int](idx: Int) {imm res_ptr, imm t_ptr}:
         res_ptr.unsafe_store(
             idx,
-            func[dtype, w](
+            func[dt, w](
                 res_ptr.unsafe_load[width=w](idx),
                 t_ptr.unsafe_load[width=w](idx),
             ),
         )
 
-    vectorize[nelts](t.num_elements(), vecmath)
+    vectorize[nelts_of[dt]()](t.num_elements(), vecmath)
 
 
 @always_inline
 def accumulate_op[
+    dt: DType,
+    //,
     func: def[dtype: DType, nelts: Int](
         x: SIMD[dtype, nelts], y: SIMD[dtype, nelts]
     ) thin -> SIMD[dtype, nelts],
-](mut res: Tensor[dtype], a: Scalar[dtype]):
+](res: MutTensorView[dt, _], a: Scalar[dt]):
     var res_ptr = res.data()
 
     def vecmath[w: Int](idx: Int) {imm res_ptr, imm a}:
         res_ptr.unsafe_store(
-            idx, func[dtype, w](res_ptr.unsafe_load[width=w](idx), a)
+            idx, func[dt, w](res_ptr.unsafe_load[width=w](idx), a)
         )
 
-    vectorize[nelts](res.num_elements(), vecmath)
+    vectorize[nelts_of[dt]()](res.num_elements(), vecmath)
 
 
 @always_inline
-def accumulate_grad(mut grad: Tensor[dtype], res_grad: Tensor[dtype]):
+def accumulate_grad[
+    dt: DType, //
+](grad: MutTensorView[dt, _], res_grad: ImmTensorView[dt, _]):
     accumulate_op[add](grad, res_grad)
 
 
 @always_inline
 def accumulate_grad[
-    grad_shape: TensorShape, res_grad_shape: TensorShape
-](mut grad: Tensor[dtype], res_grad: Tensor[dtype]):
+    dt: DType, //, grad_shape: TensorShape, res_grad_shape: TensorShape
+](grad: MutTensorView[dt, _], res_grad: ImmTensorView[dt, _]):
     comptime if grad_shape == res_grad_shape:
         accumulate_op[add](grad, res_grad)
     elif res_grad_shape == TensorShape(1):
@@ -350,8 +396,10 @@ def accumulate_grad[
 
 # ---- Transform functions -----
 @always_inline
-def transpose_2D[t_shape: TensorShape](t: Tensor[dtype]) -> Tensor[dtype]:
-    var t_new = Tensor[dtype](t_shape[1], t_shape[0])
+def transpose_2D[
+    dt: DType, //, t_shape: TensorShape
+](t: ImmTensorView[dt, _]) -> Tensor[dt]:
+    var t_new = Tensor[dt](t_shape[1], t_shape[0])
 
     comptime stride = t_shape[0]
     var res_ptr = t_new.data()
@@ -364,7 +412,7 @@ def transpose_2D[t_shape: TensorShape](t: Tensor[dtype]) -> Tensor[dtype]:
                 width=w
             ](t_ptr.unsafe_load[width=w](i * t_shape[1] + j), stride)
 
-        vectorize[nelts](cols, proc_column)
+        vectorize[nelts_of[dt]()](cols, proc_column)
 
     parallelize(proc_row, t_shape[0])
 
@@ -373,10 +421,10 @@ def transpose_2D[t_shape: TensorShape](t: Tensor[dtype]) -> Tensor[dtype]:
 
 @always_inline
 def transpose_2D[
-    t_shape: TensorShape
-](t: ImmPointer[Scalar[dtype], _]) -> List[Scalar[dtype]]:
-    var t_new = List[Scalar[dtype]](
-        length=t_shape[1] * t_shape[0], fill=Scalar[dtype](0)
+    t_shape: TensorShape, dt: DType = DType.float32
+](t: ImmPointer[Scalar[dt], _]) -> List[Scalar[dt]]:
+    var t_new = List[Scalar[dt]](
+        length=t_shape[1] * t_shape[0], fill=Scalar[dt](0)
     )
 
     comptime stride = t_shape[0]
@@ -388,7 +436,7 @@ def transpose_2D[
                 width=w
             ](t.unsafe_load[width=w](i * t_shape[1] + j), stride)
 
-        vectorize[nelts](t_shape[1], proc_column)
+        vectorize[nelts_of[dt]()](t_shape[1], proc_column)
 
     parallelize(proc_row, t_shape[0])
 
@@ -398,24 +446,32 @@ def transpose_2D[
 # ----- Reduction functions -----
 @always_inline
 def reduce[
+    dt: DType,
+    //,
+    acc_dt: DType,
     op: def[type: DType, simd_width: Int](
         x: SIMD[type, simd_width], y: SIMD[type, simd_width]
     ) thin -> SIMD[type, simd_width],
     reduce_op: def[type: DType, simd_width: Int](
         x: SIMD[type, simd_width]
     ) thin -> Scalar[type],
-](t: Tensor[dtype], starting_value: SIMD[dtype, nelts]) -> Scalar[dtype]:
-    var m: SIMD[dtype, nelts] = starting_value
+](t: ImmTensorView[dt, _], starting_value: Scalar[acc_dt]) -> Scalar[acc_dt]:
+    comptime width = nelts_of[dt]()
+    var m = SIMD[acc_dt, width](starting_value)
     var t_ptr = t.data()
 
     def vecreduce[_nelts: Int](idx: Int) {mut m, imm t_ptr}:
         comptime if _nelts == 1:
-            m[0] = op[dtype, 1](m[0], t_ptr.unsafe_load[width=1](idx)[0])[0]
+            m[0] = op[acc_dt, 1](
+                m[0], t_ptr.unsafe_load[width=1](idx).cast[acc_dt]()
+            )[0]
         else:
-            m = op[dtype, nelts](m, t_ptr.unsafe_load[width=nelts](idx))
+            m = op[acc_dt, width](
+                m, t_ptr.unsafe_load[width=width](idx).cast[acc_dt]()
+            )
 
-    vectorize[nelts](t.num_elements(), vecreduce)
-    return reduce_op[dtype, nelts](m)
+    vectorize[width](t.num_elements(), vecreduce)
+    return reduce_op[acc_dt, width](m)
 
 
 def get_reduce_shape(t: TensorShape, axis: Int) -> TensorShape:
@@ -431,6 +487,9 @@ def get_reduce_shape(t: TensorShape, axis: Int) -> TensorShape:
 
 @always_inline
 def reduce[
+    dt: DType,
+    //,
+    acc_dt: DType,
     op: def[type: DType, simd_width: Int](
         x: SIMD[type, simd_width], y: SIMD[type, simd_width]
     ) thin -> SIMD[type, simd_width],
@@ -438,11 +497,13 @@ def reduce[
         x: SIMD[type, simd_width]
     ) thin -> Scalar[type],
 ](
-    mut res: Tensor[dtype],
-    t: Tensor[dtype],
+    res: MutTensorView[dt, _],
+    t: ImmTensorView[dt, _],
     axis: Int,
-    starting_value: SIMD[dtype, nelts],
+    starting_value: Scalar[acc_dt],
+    scale: Scalar[acc_dt] = Scalar[acc_dt](1),
 ):
+    comptime width = nelts_of[dt]()
     var strides = t.strides()
     var stride_axis = strides[axis]
     var axis_len = t.dim(axis)
@@ -455,10 +516,11 @@ def reduce[
         imm res_ptr,
         imm t_ptr,
         imm starting_value,
+        imm scale,
         imm stride_axis,
         imm axis_len,
     }:
-        var m: SIMD[dtype, nelts] = starting_value
+        var m = SIMD[acc_dt, width](starting_value)
 
         var index_base = (i % stride_axis) + (i // stride_axis) * (
             stride_axis * axis_len
@@ -469,23 +531,25 @@ def reduce[
         ](j: Int) {mut m, imm t_ptr, imm index_base, imm stride_axis}:
             var index = index_base + j * stride_axis
             comptime if _nelts == 1:
-                m[0] = op[dtype, 1](
+                m[0] = op[acc_dt, 1](
                     m[0],
-                    t_ptr.unsafe_offset(index).unsafe_strided_load[width=1](
-                        stride_axis
-                    )[0],
+                    t_ptr.unsafe_offset(index)
+                    .unsafe_strided_load[width=1](stride_axis)
+                    .cast[acc_dt]()[0],
                 )[0]
             else:
-                m = op[dtype, nelts](
+                m = op[acc_dt, width](
                     m,
-                    t_ptr.unsafe_offset(index).unsafe_strided_load[width=nelts](
-                        stride_axis
-                    ),
+                    t_ptr.unsafe_offset(index)
+                    .unsafe_strided_load[width=width](stride_axis)
+                    .cast[acc_dt](),
                 )
 
-        vectorize[nelts](axis_len, axisreduce)
+        vectorize[width](axis_len, axisreduce)
 
-        res_ptr[unsafe_offset=i] = reduce_op[dtype, nelts](m)
+        res_ptr[unsafe_offset=i] = (reduce_op[acc_dt, width](m) * scale).cast[
+            dt
+        ]()
 
     parallelize(parallel_reduce, t.num_elements() // axis_len)
 
@@ -498,50 +562,70 @@ def _reduce_sum[
 
 
 @always_inline
-def tsum(t: Tensor[dtype]) -> Scalar[dtype]:
-    var starting_value = SIMD[dtype, nelts](0)
-    return reduce[add, _reduce_sum](t, starting_value)
+def tsum[dt: DType, //](t: ImmTensorView[dt, _]) -> Scalar[dt]:
+    comptime acc_dt = accum_dtype[dt]()
+    return reduce[acc_dt, add, _reduce_sum](t, Scalar[acc_dt](0)).cast[dt]()
 
 
 @always_inline
-def tmean(t: Tensor[dtype]) -> Scalar[dtype]:
-    return tsum(t) / Scalar[dtype](t.num_elements())
+def tmean[
+    dt: DType, //
+](t: ImmTensorView[dt, _]) -> Scalar[dt] where dt.is_floating_point():
+    comptime acc_dt = accum_dtype[dt]()
+    var total = reduce[acc_dt, add, _reduce_sum](t, Scalar[acc_dt](0))
+    return (total / Scalar[acc_dt](t.num_elements())).cast[dt]()
 
 
 @always_inline
-def tstd(t: Tensor[dtype]) -> Scalar[dtype]:
-    var mu: Scalar[dtype] = tmean(t)
-    var variance: Scalar[dtype] = 0
+def tstd[
+    dt: DType, //
+](t: ImmTensorView[dt, _]) -> Scalar[dt] where dt.is_floating_point():
+    comptime acc_dt = accum_dtype[dt]()
+    var mu = tmean(t).cast[acc_dt]()
+    var variance = Scalar[acc_dt](0)
     var t_ptr = t.data()
 
     def vecvar[w: Int](idx: Int) {mut variance, imm t_ptr, imm mu}:
-        var diff = t_ptr.unsafe_load[width=w](idx) - mu
+        var diff = t_ptr.unsafe_load[width=w](idx).cast[acc_dt]() - mu
         variance += (diff * diff).reduce_add()
 
-    vectorize[nelts](t.num_elements(), vecvar)
+    vectorize[nelts_of[dt]()](t.num_elements(), vecvar)
 
-    return sqrt(variance / Scalar[dtype](t.num_elements()))
-
-
-@always_inline
-def tsum(mut res: Tensor[dtype], t: Tensor[dtype], axis: Int):
-    var starting_value = SIMD[dtype, nelts](0)
-    reduce[add, _reduce_sum](res, t, axis, starting_value)
+    return sqrt(variance / Scalar[acc_dt](t.num_elements())).cast[dt]()
 
 
 @always_inline
-def tmean(mut res: Tensor[dtype], t: Tensor[dtype], axis: Int):
-    var num_elements_axis = Scalar[dtype](t.dim(axis))
-    tsum(res, t, axis)
-    accumulate_op[div](res, num_elements_axis)
+def tsum[
+    dt: DType, //
+](res: MutTensorView[dt, _], t: ImmTensorView[dt, _], axis: Int):
+    comptime acc_dt = accum_dtype[dt]()
+    reduce[acc_dt, add, _reduce_sum](res, t, axis, Scalar[acc_dt](0))
 
 
 @always_inline
-def tstd(mut res: Tensor[dtype], t: Tensor[dtype], axis: Int):
-    var mu = Tensor[dtype](get_reduce_shape(t.shape(), axis))
+def tmean[
+    dt: DType, //
+](
+    res: MutTensorView[dt, _], t: ImmTensorView[dt, _], axis: Int
+) where dt.is_floating_point():
+    comptime acc_dt = accum_dtype[dt]()
+    var inv_len = Scalar[acc_dt](1) / Scalar[acc_dt](t.dim(axis))
+    reduce[acc_dt, add, _reduce_sum](
+        res, t, axis, Scalar[acc_dt](0), scale=inv_len
+    )
+
+
+@always_inline
+def tstd[
+    dt: DType, //
+](
+    res: MutTensorView[dt, _], t: ImmTensorView[dt, _], axis: Int
+) where dt.is_floating_point():
+    comptime acc_dt = accum_dtype[dt]()
+    var mu = Tensor[dt](get_reduce_shape(t.shape(), axis))
     tmean(mu, t, axis)
 
-    var num_elements_axis = Scalar[dtype](t.dim(axis))
+    var num_elements_axis = Scalar[acc_dt](t.dim(axis))
     var strides = t.strides()
     var strides_mu = mu.strides()
     var stride_axis = strides[axis]
@@ -575,8 +659,8 @@ def tstd(mut res: Tensor[dtype], t: Tensor[dtype], axis: Int):
 
     for i in range(t.num_elements() // t.dim(axis)):
         var mu_index = get_mu_index(i, axis, mu_shape, strides_mu)
-        var mu_val = mu[mu_index]
-        var acc: Scalar[dtype] = 0
+        var mu_val = mu[mu_index].cast[acc_dt]()
+        var acc = Scalar[acc_dt](0)
 
         def vecvar[
             w: Int
@@ -594,16 +678,16 @@ def tstd(mut res: Tensor[dtype], t: Tensor[dtype], axis: Int):
         }:
             var t_index = get_t_index(i, j, axis, t_shape, strides)
             var diff = (
-                t_ptr.unsafe_offset(t_index).unsafe_strided_load[width=w](
-                    stride_axis
-                )
+                t_ptr.unsafe_offset(t_index)
+                .unsafe_strided_load[width=w](stride_axis)
+                .cast[acc_dt]()
                 - mu_val
             )
             acc += (diff * diff).reduce_add()
 
-        vectorize[nelts](t.dim(axis), vecvar)
+        vectorize[nelts_of[dt]()](t.dim(axis), vecvar)
 
-        res[i] = acc / num_elements_axis
+        res[i] = (acc / num_elements_axis).cast[dt]()
 
     elwise_transform[sqrt](res)
 
@@ -616,15 +700,15 @@ def _reduce_max[
 
 
 @always_inline
-def tmax(t: Tensor[dtype]) -> Scalar[dtype]:
-    var starting_value = SIMD[dtype, nelts](min_finite[dtype]())
-    return reduce[max_simd, _reduce_max](t, starting_value)
+def tmax[dt: DType, //](t: ImmTensorView[dt, _]) -> Scalar[dt]:
+    return reduce[dt, max_simd, _reduce_max](t, min_finite[dt]())
 
 
 @always_inline
-def tmax(mut res: Tensor[dtype], t: Tensor[dtype], axis: Int):
-    var starting_value = SIMD[dtype, nelts](min_finite[dtype]())
-    reduce[max_simd, _reduce_max](res, t, axis, starting_value)
+def tmax[
+    dt: DType, //
+](res: MutTensorView[dt, _], t: ImmTensorView[dt, _], axis: Int):
+    reduce[dt, max_simd, _reduce_max](res, t, axis, min_finite[dt]())
 
 
 @always_inline
@@ -639,9 +723,11 @@ def get_transpose_shape(t: TensorShape, axes: TensorShape) -> TensorShape:
 
 
 @always_inline
-def transpose(t: Tensor[dtype], axes: TensorShape) -> Tensor[dtype]:
+def transpose[
+    dt: DType, //
+](t: ImmTensorView[dt, _], axes: TensorShape) -> Tensor[dt]:
     var t_new_shape = get_transpose_shape(t.shape(), axes)
-    var t_new = Tensor[dtype](t_new_shape)
+    var t_new = Tensor[dt](t_new_shape)
 
     transpose(t_new, t, axes)
 
@@ -650,8 +736,8 @@ def transpose(t: Tensor[dtype], axes: TensorShape) -> Tensor[dtype]:
 
 @always_inline
 def transpose[
-    accumulate: Bool = False
-](mut res: Tensor[dtype], t: Tensor[dtype], axes: TensorShape):
+    dt: DType, //, accumulate: Bool = False
+](res: MutTensorView[dt, _], t: ImmTensorView[dt, _], axes: TensorShape):
     """Create a new transposed tensor of the given tensor t."""
     var original_strides = t.strides()
     var transposed_strides = res.strides()
@@ -716,6 +802,6 @@ def transpose[
                     out_stride,
                 )
 
-        vectorize[nelts](last_dim, v_transpose)
+        vectorize[nelts_of[dt]()](last_dim, v_transpose)
 
     parallelize(p_transpose, t.num_elements() // last_dim)
