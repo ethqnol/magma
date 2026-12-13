@@ -19,6 +19,9 @@ def CrossEntropyLoss(
     y_pred: Symbol,
     y_true: Symbol,
 ) -> Symbol:
+    if y_true.dtype.is_integral():
+        return g.op(OP.CROSS_ENTROPY_IDX, y_pred, y_true)
+
     var log_softmax = nn.LogSoftmax(g, y_pred, axis=1)
 
     var targets_log_softmax = g.op(OP.MUL, y_true, log_softmax)

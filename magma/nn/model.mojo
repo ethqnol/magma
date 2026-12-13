@@ -12,7 +12,13 @@ from magma import (
     TensorShape,
     dtype,
 )
-from magma.autograd.ops import CAST, EMBEDDING, backward_op, forward_op
+from magma.autograd.ops import (
+    CAST,
+    CROSS_ENTROPY_IDX,
+    EMBEDDING,
+    backward_op,
+    forward_op,
+)
 from magma.utils.collection import Collection
 from magma.utils.onnx_utils import export_onnx_model, load_onnx_model
 from magma.utils.perf_utils import PerfMetrics
@@ -268,6 +274,28 @@ struct Model[
                         "OP.EMBEDDING requires floating weight and integral"
                         " indices"
                     )
+            elif op == OP.CROSS_ENTROPY_IDX:
+                comptime t1 = Self.g.nodes[i].inputs[0]
+                comptime t2 = Self.g.nodes[i].inputs[1]
+                comptime out = Self.g.nodes[i].outputs[0]
+                comptime F = t1.dtype
+                comptime I = t2.dtype
+                comptime if (
+                    F.is_floating_point() and I.is_integral() and out.dtype == F
+                ):
+                    # SAFETY: `out`, `t1`, and `t2` are distinct symbols.
+                    CROSS_ENTROPY_IDX.forward[t1.shape, t2.shape](
+                        self.parameters.tensors.unsafe_disjoint_mut_view[F](
+                            out
+                        ),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](t1),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[I](t2),
+                    )
+                else:
+                    comptime assert False, (
+                        "OP.CROSS_ENTROPY_IDX requires floating logits and"
+                        " integral targets"
+                    )
             else:
                 comptime num_operands = len(Self.g.nodes[i].inputs)
                 comptime t1 = Self.g.nodes[i].inputs[0]
@@ -409,6 +437,25 @@ struct Model[
                     # SAFETY: `out`, `t2`, `t1` are distinct symbols.
                     EMBEDDING.backward[out.shape, t1.shape, t2.shape](
                         self.parameters.grads.unsafe_disjoint_imm_view[F](out),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[I](t2),
+                        self.parameters.grads.unsafe_disjoint_mut_view[F](t1),
+                    )
+            elif op == OP.CROSS_ENTROPY_IDX:
+                comptime out = Self.g.nodes[reverse_i].outputs[0]
+                comptime t1 = Self.g.nodes[reverse_i].inputs[0]
+                comptime t2 = Self.g.nodes[reverse_i].inputs[1]
+                comptime F = t1.dtype
+                comptime I = t2.dtype
+                comptime if (
+                    t1.trainable
+                    and F.is_floating_point()
+                    and I.is_integral()
+                    and out.dtype == F
+                ):
+                    # SAFETY: `out`, `t1`, `t2` are distinct symbols.
+                    CROSS_ENTROPY_IDX.backward[out.shape, t1.shape, t2.shape](
+                        self.parameters.grads.unsafe_disjoint_imm_view[F](out),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](t1),
                         self.parameters.tensors.unsafe_disjoint_imm_view[I](t2),
                         self.parameters.grads.unsafe_disjoint_mut_view[F](t1),
                     )
