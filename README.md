@@ -22,16 +22,19 @@ Built on top of MLIR technology, Mojo combines Python-like ergonomics with syste
 ## Current Capabilities
 
 - **Autograd & Operators**:
-  - Element-wise & linear algebra: `ADD`, `SUB`, `MUL`, `DIV`, `EXP`, `LOG`, `POW`, `FMA`, `CLIP`, `DOT` (with compile-time tiled SIMD GEMM)
-  - Reductions: `SUM`, `MEAN`, `MAX` (full-tensor and single-axis reductions)
+  - Element-wise & linear algebra: `ADD`, `SUB`, `MUL`, `DIV`, `EXP`, `LOG`, `POW`, `FMA`, `CLIP`, `DOT` (generalized N-D batched matmul with broadcasting and tiled SIMD GEMM), `CAST`
+  - Reductions: `SUM`, `MEAN`, `MAX` (full-tensor and axis reductions)
   - Shape & dynamic tensor ops: `RESHAPE`, `FLATTEN`, `TRANSPOSE`, `SQUEEZE`, `UNSQUEEZE`, `SLICE`, `CONCAT`, `SPLIT`
-  - Spatial ops: `CONV2D`, `MAXPOOL2D` (stride, padding, and dilation support)
+  - Spatial & sequence ops: `CONV2D`, `MAXPOOL2D` (stride, padding, and dilation), `EMBEDDING`, `CROSS_ENTROPY_IDX`
+- **Multi-DType & Integer Index Support**:
+  - Floating-point compute across `float32`, `float64`, `float16`, and `bfloat16` with higher-precision accumulation where needed (`accum_dtype`) and mixed-precision graphs via `g.cast(...)` / `OP.CAST`
+  - Integer & boolean index/input tensors (`int32`, `int64`, `bool`) backed by `TensorInput`, origin-tracked `TensorView` (`ImmTensorView`, `MutTensorView`), heterogeneous 64-byte aligned `Collection` storage, and heterogeneous variadic `Model.forward` / `Model.inference` / `Model.run`
 - **Neural Network API (`magma.nn`)**:
-  - Layers: `Linear`, `Conv2d`, `MaxPool2d`
+  - Layers: `Linear` (2D and N-D sequence support), `Conv2d`, `MaxPool2d`, `Embedding`
   - Activations: `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax`
-  - Losses: `MSELoss`, `CrossEntropyLoss`
-  - Optimizers: `Adam` (`magma.nn.optim`)
-  - Tensor container (`Tensor[dtype]`, `TensorShape`), weight initializers (`rand_uniform`, `rand_normal`), `Dataset` / `DataLoader`
+  - Losses: `MSELoss`, `CrossEntropyLoss` (one-hot and 2D/3D integer-target logits)
+  - Optimizers: `Adam` (`magma.nn.optim`) with mixed-precision moment accumulation
+  - Tensor container (`Tensor[dtype]`, `TensorView`, `TensorShape`), weight initializers (`rand_uniform`, `rand_normal`), `Dataset` / `DataLoader`
 - **Interop & Tooling (`magma.utils`)**:
   - ONNX model weight loading and export (`onnx_utils.mojo`)
   - Computation graph rendering (`graph_render.py`)
@@ -119,14 +122,18 @@ pixi run python examples/sin_estimate.py
 pixi run python examples/mnist.py
 ```
 
-Format and run the test suite:
+Format and run the test suite (runs suites in parallel via `scripts/run_tests.mojo`):
 
 ```bash
 pixi run format              # Auto-format Mojo files
 pixi run format-check        # Verify formatting without modifying files
-pixi run test                # Run full test suite (Mojo + Python parity)
+pixi run test                # Run full test suite in parallel (Mojo + Python parity)
 pixi run test-mojo           # Pure-Mojo unit tests
 pixi run test-python         # PyTorch / NumPy parity tests
+
+# Optional worker concurrency flags:
+mojo run scripts/run_tests.mojo -j 4
+mojo run scripts/run_tests.mojo --single-threaded
 ```
 
 ---
@@ -142,17 +149,19 @@ magma/
 │   ├── symbol.mojo          # Typed tensor Symbol metadata
 │   ├── attributes.mojo      # Compile-time operator attributes
 │   ├── params.mojo          # Parameter initializer specs (Param)
-│   └── ops/                 # Forward/backward operator kernels (basics, matmul, conv, pool, mlops, dynamics)
+│   └── ops/                 # Forward/backward kernels (basics, matmul, conv, pool, mlops, dynamics, embedding, loss_ops)
 ├── nn/
-│   ├── tensor.mojo          # N-dimensional Tensor[dtype] and TensorShape
+│   ├── tensor.mojo          # N-dimensional Tensor[dtype], TensorView, TensorInput, and TensorShape
 │   ├── model.mojo           # Compile-time Model[graph] execution & backprop engine
 │   ├── optim.mojo           # Optimizers (Adam)
 │   ├── activations.mojo     # Activation modules
 │   ├── loss.mojo            # Loss modules (MSELoss, CrossEntropyLoss)
 │   ├── initializers.mojo    # Weight initialization helpers
-│   └── layers/              # High-level layers (Linear, Conv2d, MaxPool2d)
+│   └── layers/              # High-level layers (Linear, Conv2d, MaxPool2d, Embedding)
 └── utils/                   # Collection, tensorutils, datasets, dataloader, ONNX, Python interop
 examples/                    # Runnable Mojo training/inference demos & PyTorch equivalents
+scripts/
+└── run_tests.mojo           # Parallel test runner (--suite, -j, --single-threaded)
 tests/
 ├── mojo/                    # Pure-Mojo operator, autograd, and utility test suites
 └── python/                  # Numerical parity tests against PyTorch & NumPy
@@ -167,16 +176,17 @@ tests/
 - [x] $O(1)$ `Collection` symbol index lookup (`index_map`)
 - [x] Zero-allocation in-place gradient accumulation across unary, binary, ternary, dynamic, conv, pool, and matmul backward passes
 - [x] Generalized N-dimensional batched `DOT` with batch-prefix broadcasting
-- [ ] Multi-dtype support (`float16`, `bfloat16`, `float64`) and integer index tensors
+- [x] Multi-dtype support (`float16`, `bfloat16`, `float64`) and integer index tensors (`int32`, `int64`, `bool`)
 - [ ] Compile-time graph optimization passes (dead-node elimination, op fusion, and static buffer liveness reuse)
 - [ ] GPU kernel backend alongside CPU SIMD kernels
 
 ### Layers & Architectures
 - [x] `Linear`, `Conv2d`, and `MaxPool2d`
 - [x] `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax`
+- [x] `Embedding` layer and 2D/3D integer-target `CrossEntropyLoss`
 - [ ] Normalization layers: `LayerNorm`, `RMSNorm`, `BatchNorm2d`
 - [ ] Modern activations & gated MLPs: `GELU`, `SiLU`, `SwiGLU`
-- [ ] Sequence & attention building blocks: `Embedding`, `Dropout`, causal `MultiHeadAttention`, rotary embeddings (`RoPE`)
+- [ ] Sequence & attention building blocks: `Dropout`, causal `MultiHeadAttention`, rotary embeddings (`RoPE`)
 - [ ] End-to-end pure-Mojo Transformer language model training and inference example
 
 ### Optimization & Training
@@ -189,7 +199,7 @@ tests/
 ### Ecosystem & Tooling
 - [x] Cross-platform Pixi workspace (`linux-64`, `osx-arm64`) and GitHub Actions CI
 - [x] Pure-Mojo unit test suite and automated PyTorch/NumPy numerical parity tests
-- [ ] Parallel test runner (`scripts/run_tests.mojo`) with configurable worker concurrency (`-j` / `--single-threaded`) and aggregated suite summaries
+- [x] Parallel test runner (`scripts/run_tests.mojo`) with configurable worker concurrency (`-j` / `--single-threaded`) and aggregated suite summaries
 - [ ] Comprehensive Google-style docstrings across all public structs, traits, functions, and methods (`Parameters`, `Args`, `Returns`, `Raises`, `Examples`, and LaTeX math)
 - [ ] Auto-generated API reference documentation site built from source docstrings (e.g., Astro Starlight or Docusaurus)
 - [ ] Expanded ONNX import/export operator coverage for normalization and attention graphs
