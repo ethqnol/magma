@@ -1,20 +1,102 @@
-<p align="center">
-  <h1 align="center">Magma</h1>
-
-  <p align="center">
-    A Machine Learning framework from scratch in pure Mojo 🔥
+<div align="center">
+  <h1>Magma</h1>
+  <p>
+    <strong>A deep learning framework from scratch in pure Mojo 🔥</strong>
   </p>
-</p>
+</div>
 
 ## About The Project
 
-Magma is a stand-alone machine learning framework built in modern Mojo (1.x), evolved from the [Basalt](https://github.com/Basalt-Org/Basalt) project.
+Magma is a standalone deep learning framework built in modern Mojo (`>=1.0,<2`), evolved from the [Basalt](https://github.com/Basalt-Org/Basalt) project.
 
-Built on top of MLIR technology, Mojo combines Python-like ergonomics with systems-level performance. Parametric functions and compile-time parameters allow the static computation graph (`Model[graph]`) to be unrolled and optimized at compile time.
+Built on top of MLIR technology, Mojo combines Python-like ergonomics with systems-level performance. Magma constructs neural networks as static computation graphs (`Graph`) evaluated at compile time (`comptime`) and unrolled inside `Model[graph]`, allowing forward and backward passes to run as SIMD-vectorized, multi-threaded pure Mojo kernels with zero Python runtime overhead.
+
+**Design principles:**
+
+- **Pure Mojo core**: `magma/autograd/` and `magma/nn/` depend only on the Mojo standard library and `max.algorithm.parallelize`.
+- **Compile-time static graphs**: Layer shapes, parameter bindings, and execution order are resolved at compile time and unrolled during execution.
+- **Explicit Python interop boundary**: Optional utilities for NumPy/PyTorch tensor conversion, ONNX import/export, and Graphviz visualization live strictly in isolated helper modules (`magma/utils/`) and parity tests (`tests/python/`).
+
+---
+
+## Current Capabilities
+
+- **Autograd & Operators**:
+  - Element-wise & linear algebra: `ADD`, `SUB`, `MUL`, `DIV`, `EXP`, `LOG`, `POW`, `FMA`, `CLIP`, `DOT` (with compile-time tiled SIMD GEMM)
+  - Reductions: `SUM`, `MEAN`, `MAX` (full-tensor and single-axis reductions)
+  - Shape & dynamic tensor ops: `RESHAPE`, `FLATTEN`, `TRANSPOSE`, `SQUEEZE`, `UNSQUEEZE`, `SLICE`, `CONCAT`, `SPLIT`
+  - Spatial ops: `CONV2D`, `MAXPOOL2D` (stride, padding, and dilation support)
+- **Neural Network API (`magma.nn`)**:
+  - Layers: `Linear`, `Conv2d`, `MaxPool2d`
+  - Activations: `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax`
+  - Losses: `MSELoss`, `CrossEntropyLoss`
+  - Optimizers: `Adam` (`magma.nn.optim`)
+  - Tensor container (`Tensor[dtype]`, `TensorShape`), weight initializers (`rand_uniform`, `rand_normal`), `Dataset` / `DataLoader`
+- **Interop & Tooling (`magma.utils`)**:
+  - ONNX model weight loading and export (`onnx_utils.mojo`)
+  - Computation graph rendering (`graph_render.py`)
+  - NumPy / PyTorch tensor creation utilities (`tensor_creation_utils.mojo`)
+
+---
+
+## Example
+
+```mojo
+from std.math import sin
+from std.random import rand
+
+import magma.nn as nn
+from magma import Graph, Tensor, TensorShape, dtype
+from magma.nn import optim
+
+
+def create_simple_nn(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
+    var g = Graph()
+
+    var x = g.input(TensorShape(batch_size, n_inputs))
+    var y_true = g.input(TensorShape(batch_size, n_outputs))
+
+    var x1 = nn.Linear(g, x, n_outputs=32)
+    var x2 = nn.ReLU(g, x1)
+    var x3 = nn.Linear(g, x2, n_outputs=32)
+    var x4 = nn.ReLU(g, x3)
+    var y_pred = nn.Linear(g, x4, n_outputs=n_outputs)
+    g.out(y_pred)
+
+    var loss = nn.MSELoss(g, y_pred, y_true)
+    g.loss(loss)
+
+    g.compile()
+    return g^
+
+
+def main() raises:
+    comptime batch_size = 32
+    comptime graph = create_simple_nn(batch_size, n_inputs=1, n_outputs=1)
+
+    var model = nn.Model[graph]()
+    var optimizer = optim.Adam[graph](model.parameters, lr=0.01)
+
+    var x_data = Tensor[dtype](batch_size, 1)
+    var y_data = Tensor[dtype](batch_size, 1)
+
+    for _ in range(2000):
+        rand(x_data.data(), x_data.num_elements())
+        for j in range(batch_size):
+            x_data[j] = x_data[j] * 2 - 1
+            y_data[j] = sin(x_data[j])
+
+        var loss = model.forward(x_data, y_data)[0]
+        optimizer.zero_grad()
+        model.backward()
+        optimizer.step()
+```
+
+---
 
 ## Quick Start
 
-Install dependencies with [Pixi](https://pixi.sh):
+Install dependencies with [Pixi](https://pixi.sh) (supports `linux-64` and Apple Silicon `osx-arm64`):
 
 ```bash
 pixi install
@@ -23,10 +105,10 @@ pixi install
 Run the examples:
 
 ```bash
-pixi run example-housing
-pixi run example-sin
-pixi run example-mnist
-pixi run example-mnist-load
+pixi run example-housing     # Linear regression on Boston Housing
+pixi run example-sin         # MLP sine function approximation
+pixi run example-mnist       # CNN training on MNIST subset
+pixi run example-mnist-load  # ONNX weight load, inference, and export
 ```
 
 Compare with the PyTorch reference scripts:
@@ -37,12 +119,89 @@ pixi run python examples/sin_estimate.py
 pixi run python examples/mnist.py
 ```
 
-Run the test suite:
+Format and run the test suite:
 
 ```bash
-pixi run test-mojo
-pixi run test-python
+pixi run format              # Auto-format Mojo files
+pixi run format-check        # Verify formatting without modifying files
+pixi run test                # Run full test suite (Mojo + Python parity)
+pixi run test-mojo           # Pure-Mojo unit tests
+pixi run test-python         # PyTorch / NumPy parity tests
 ```
+
+---
+
+## Project Layout
+
+```text
+magma/
+├── __init__.mojo            # Package entry point (dtype, nelts, core exports)
+├── autograd/
+│   ├── graph.mojo           # Static Graph builder, inputs, params, compile()
+│   ├── node.mojo            # Computation graph Node representation
+│   ├── symbol.mojo          # Typed tensor Symbol metadata
+│   ├── attributes.mojo      # Compile-time operator attributes
+│   ├── params.mojo          # Parameter initializer specs (Param)
+│   └── ops/                 # Forward/backward operator kernels (basics, matmul, conv, pool, mlops, dynamics)
+├── nn/
+│   ├── tensor.mojo          # N-dimensional Tensor[dtype] and TensorShape
+│   ├── model.mojo           # Compile-time Model[graph] execution & backprop engine
+│   ├── optim.mojo           # Optimizers (Adam)
+│   ├── activations.mojo     # Activation modules
+│   ├── loss.mojo            # Loss modules (MSELoss, CrossEntropyLoss)
+│   ├── initializers.mojo    # Weight initialization helpers
+│   └── layers/              # High-level layers (Linear, Conv2d, MaxPool2d)
+└── utils/                   # Collection, tensorutils, datasets, dataloader, ONNX, Python interop
+examples/                    # Runnable Mojo training/inference demos & PyTorch equivalents
+tests/
+├── mojo/                    # Pure-Mojo operator, autograd, and utility test suites
+└── python/                  # Numerical parity tests against PyTorch & NumPy
+```
+
+---
+
+## Roadmap
+
+### Core Engine & Performance
+- [x] Full Mojo 1.x syntax, ownership, and standard library migration
+- [x] $O(1)$ `Collection` symbol index lookup (`index_map`)
+- [x] Zero-allocation in-place gradient accumulation across unary, binary, ternary, dynamic, conv, pool, and matmul backward passes
+- [x] Generalized N-dimensional batched `DOT` with batch-prefix broadcasting
+- [ ] Multi-dtype support (`float16`, `bfloat16`, `float64`) and integer index tensors
+- [ ] Compile-time graph optimization passes (dead-node elimination, op fusion, and static buffer liveness reuse)
+- [ ] GPU kernel backend alongside CPU SIMD kernels
+
+### Layers & Architectures
+- [x] `Linear`, `Conv2d`, and `MaxPool2d`
+- [x] `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax`
+- [ ] Normalization layers: `LayerNorm`, `RMSNorm`, `BatchNorm2d`
+- [ ] Modern activations & gated MLPs: `GELU`, `SiLU`, `SwiGLU`
+- [ ] Sequence & attention building blocks: `Embedding`, `Dropout`, causal `MultiHeadAttention`, rotary embeddings (`RoPE`)
+- [ ] End-to-end pure-Mojo Transformer language model training and inference example
+
+### Optimization & Training
+- [x] `Optimizer` trait and SIMD-vectorized `Adam` with hoisted `Float64` bias correction
+- [x] Per-parameter `weight_decay` flag on `Symbol` and `Graph.param`
+- [ ] `AdamW` (decoupled weight decay using `Symbol.weight_decay`) and `SGD` with momentum
+- [ ] Learning rate schedulers (cosine annealing, linear warmup) and global gradient norm clipping
+- [ ] Native checkpoint serialization (`safetensors` / binary weight snapshots) without Python dependencies
+
+### Ecosystem & Tooling
+- [x] Cross-platform Pixi workspace (`linux-64`, `osx-arm64`) and GitHub Actions CI
+- [x] Pure-Mojo unit test suite and automated PyTorch/NumPy numerical parity tests
+- [ ] Parallel test runner (`scripts/run_tests.mojo`) with configurable worker concurrency (`-j` / `--single-threaded`) and aggregated suite summaries
+- [ ] Comprehensive Google-style docstrings across all public structs, traits, functions, and methods (`Parameters`, `Args`, `Returns`, `Raises`, `Examples`, and LaTeX math)
+- [ ] Auto-generated API reference documentation site built from source docstrings (e.g., Astro Starlight or Docusaurus)
+- [ ] Expanded ONNX import/export operator coverage for normalization and attention graphs
+- [ ] Reproducible microbenchmark suite for GEMM, Conv2D, and end-to-end training throughput
+
+---
+
+## Contributing
+
+See [`AGENTS.md`](./AGENTS.md) for architecture conventions, Mojo 1.x coding standards, testing expectations, and commit guidelines.
+
+---
 
 ## License
 
