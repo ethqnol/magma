@@ -11,6 +11,7 @@ from .model import Model
 from .layers.linear import Linear
 from .layers.conv import Conv2d
 from .layers.embedding import Embedding
+from .layers.norm import LayerNorm, RMSNorm
 from .layers.pool import MaxPool2d
 from .layers.swiglu import SwiGLU
 

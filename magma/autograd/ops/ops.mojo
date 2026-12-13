@@ -39,6 +39,7 @@ from .mlops import (
     TANH,
     UNSQUEEZE,
 )
+from .norm import LAYERNORM, RMSNORM
 from .pool import MAXPOOL2D
 
 
@@ -77,6 +78,8 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime CROSS_ENTROPY_IDX = OP(31, "CROSS_ENTROPY_IDX")
     comptime SILU = OP(32, "SILU")
     comptime GELU = OP(33, "GELU")
+    comptime LAYERNORM = OP(34, "LAYERNORM")
+    comptime RMSNORM = OP(35, "RMSNORM")
 
     var id: UInt8
     var name: Bytes[16]
@@ -198,6 +201,8 @@ def static_result_shape(
         return EMBEDDING.result_shape(t1_shape, t2_shape)
     elif op == OP.CROSS_ENTROPY_IDX:
         return CROSS_ENTROPY_IDX.result_shape(t1_shape, t2_shape)
+    elif op == OP.RMSNORM:
+        return RMSNORM.result_shape(t1_shape, t2_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1, -1)
@@ -215,6 +220,8 @@ def static_result_shape(
         return CONV2D.result_shape(t1_shape, t2_shape, t3_shape, attributes)
     elif op == OP.FMA:
         return FMA.result_shape(t1_shape, t2_shape, t3_shape)
+    elif op == OP.LAYERNORM:
+        return LAYERNORM.result_shape(t1_shape, t2_shape, t3_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1, -1)
@@ -379,6 +386,13 @@ def forward_op[
             ), t"OP.POW requires floating-point dtype, got {dt}"
     elif op == OP.DOT:
         DOT.forward[t1_shape, t2_shape](res, t1, t2)
+    elif op == OP.RMSNORM:
+        comptime if dt.is_floating_point():
+            RMSNORM.forward[t1_shape, t2_shape, attributes](res, t1, t2)
+        else:
+            comptime assert (
+                False
+            ), t"OP.RMSNORM requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -409,6 +423,15 @@ def forward_op[
             ), t"OP.CONV2D requires floating-point dtype, got {dt}"
     elif op == OP.FMA:
         FMA.forward[t1_shape, t2_shape, t3_shape](res, t1, t2, t3)
+    elif op == OP.LAYERNORM:
+        comptime if dt.is_floating_point():
+            LAYERNORM.forward[t1_shape, t2_shape, t3_shape, attributes](
+                res, t1, t2, t3
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.LAYERNORM requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -570,6 +593,15 @@ def backward_op[
             ), t"OP.POW requires floating-point dtype, got {dt}"
     elif op == OP.DOT:
         DOT.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
+    elif op == OP.RMSNORM:
+        comptime if dt.is_floating_point():
+            RMSNORM.backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, attributes
+            ](ug, t1, t2, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.RMSNORM requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -605,6 +637,15 @@ def backward_op[
         FMA.backward[tensor_id, ug_shape, t1_shape, t2_shape, t3_shape](
             ug, t1, t2, t3, grad
         )
+    elif op == OP.LAYERNORM:
+        comptime if dt.is_floating_point():
+            LAYERNORM.backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
+            ](ug, t1, t2, t3, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.LAYERNORM requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
