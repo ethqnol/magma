@@ -33,7 +33,7 @@ def test_CONCAT_0() raises:
 
     comptime graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=0)
     var model = Model[graph]()
-    ref res = model.forward(t1, t2, t3)
+    var res = model.forward(t1, t2, t3)
     assert_tensors_equal["almost"](res, expected)
 
     var ug = Tensor[dtype](4, 2, 3)
@@ -57,15 +57,15 @@ def test_CONCAT_0() raises:
     fill(grad3_expected, 3.0)
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         grad1_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[1])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[1])),
         grad2_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[2])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[2])),
         grad3_expected,
     )
 
@@ -94,7 +94,7 @@ def test_CONCAT_1() raises:
 
     comptime graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=1)
     var model = Model[graph]()
-    ref res = model.forward(t1, t2, t3)
+    var res = model.forward(t1, t2, t3)
     assert_tensors_equal["almost"](res, expected)
 
     var ug = Tensor[dtype](2, 7, 5)
@@ -118,15 +118,15 @@ def test_CONCAT_1() raises:
     fill(grad3_expected, 3.0)
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         grad1_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[1])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[1])),
         grad2_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[2])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[2])),
         grad3_expected,
     )
 
@@ -155,7 +155,7 @@ def test_CONCAT_2() raises:
 
     comptime graph = create_graph_concat(t1_shape, t2_shape, t3_shape, dim=2)
     var model = Model[graph]()
-    ref res = model.forward(t1, t2, t3)
+    var res = model.forward(t1, t2, t3)
     assert_tensors_equal["almost"](res, expected)
 
     var ug = Tensor[dtype](2, 3, 6)
@@ -179,15 +179,15 @@ def test_CONCAT_2() raises:
     fill(grad3_expected, 3.0)
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         grad1_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[1])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[1])),
         grad2_expected,
     )
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[2])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[2])),
         grad3_expected,
     )
 
@@ -243,7 +243,7 @@ def test_SPLIT_0() raises:
                     grad_expected[i * 5 * 6 + j * 6 + k] = 3.0
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         grad_expected,
     )
 
@@ -299,7 +299,7 @@ def test_SPLIT_1() raises:
                     grad_expected[i * 5 * 6 + j * 6 + k] = 3.0
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         grad_expected,
     )
 
@@ -355,7 +355,7 @@ def test_SPLIT_2() raises:
                     grad_expected[i * 5 * 6 + j * 6 + k] = 3.0
 
     assert_tensors_equal["almost"](
-        model.parameters.grads[comptime (graph.nodes[0].inputs[0])],
+        model.parameters.grads.view(comptime (graph.nodes[0].inputs[0])),
         grad_expected,
     )
 

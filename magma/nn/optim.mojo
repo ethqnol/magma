@@ -113,11 +113,6 @@ struct Adam[
         var trainable_params = materialize[Self.trainable_parameters]()
         var tp_ptr = trainable_params.unsafe_ptr()
 
-        var mom_col_ptr = self.momentum_grads.data.unsafe_ptr()
-        var rms_col_ptr = self.rms_grads.data.unsafe_ptr()
-        var grad_col_ptr = self.parameters[].grads.data.unsafe_ptr()
-        var param_col_ptr = self.parameters[].tensors.data.unsafe_ptr()
-
         var mom_ptr_ref = Pointer(to=self.momentum_grads)
         var rms_ptr_ref = Pointer(to=self.rms_grads)
         var grad_ptr_ref = Pointer(to=self.parameters[].grads)
@@ -127,10 +122,6 @@ struct Adam[
             i: Int,
         ) {
             imm tp_ptr,
-            imm mom_col_ptr,
-            imm rms_col_ptr,
-            imm grad_col_ptr,
-            imm param_col_ptr,
             imm mom_ptr_ref,
             imm rms_ptr_ref,
             imm grad_ptr_ref,
@@ -145,15 +136,19 @@ struct Adam[
             imm inv_bc2,
         }:
             var param = tp_ptr[unsafe_offset=i]
-            var mom_idx = mom_ptr_ref[].get_index(param.name)
-            var rms_idx = rms_ptr_ref[].get_index(param.name)
-            var grad_idx = grad_ptr_ref[].get_index(param.name)
-            var param_idx = param_ptr_ref[].get_index(param.name)
-
-            var m_data = mom_col_ptr.unsafe_offset(mom_idx)[].data()
-            var r_data = rms_col_ptr.unsafe_offset(rms_idx)[].data()
-            var g_data = grad_col_ptr.unsafe_offset(grad_idx)[].data()
-            var p_data = param_col_ptr.unsafe_offset(param_idx)[].data()
+            # SAFETY: Trainable parameter symbols are distinct across tasks.
+            var m_data = (
+                mom_ptr_ref[].unsafe_disjoint_mut_view[dtype](param).data()
+            )
+            var r_data = (
+                rms_ptr_ref[].unsafe_disjoint_mut_view[dtype](param).data()
+            )
+            var g_data = (
+                grad_ptr_ref[].unsafe_disjoint_imm_view[dtype](param).data()
+            )
+            var p_data = (
+                param_ptr_ref[].unsafe_disjoint_mut_view[dtype](param).data()
+            )
 
             def v_step[
                 w: Int

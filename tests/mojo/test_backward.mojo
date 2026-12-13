@@ -534,7 +534,10 @@ def test_fanout_gradient_accumulation() raises:
     ]
     for i in range(6):
         assert_almost_equal(
-            model.parameters.grads[x_sym][i], expected[i], atol=1e-5, rtol=1e-5
+            model.parameters.grads.view(x_sym)[i],
+            expected[i],
+            atol=1e-5,
+            rtol=1e-5,
         )
 
     # Second backward after resetting grads with upper_grad = 2.0 must yield 2 * (2 * x + 1).
@@ -545,7 +548,7 @@ def test_fanout_gradient_accumulation() raises:
     model.backward(ug2)
     for i in range(6):
         assert_almost_equal(
-            model.parameters.grads[x_sym][i],
+            model.parameters.grads.view(x_sym)[i],
             Scalar[dtype](2.0) * expected[i],
             atol=1e-5,
             rtol=1e-5,
@@ -557,7 +560,10 @@ def test_fanout_gradient_accumulation() raises:
     model.backward()
     for i in range(6):
         assert_almost_equal(
-            model.parameters.grads[x_sym][i], expected[i], atol=1e-5, rtol=1e-5
+            model.parameters.grads.view(x_sym)[i],
+            expected[i],
+            atol=1e-5,
+            rtol=1e-5,
         )
 
 

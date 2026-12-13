@@ -552,13 +552,15 @@ def backward_op[
 
 
 def backward_op[
+    dt: DType = dtype,
+    //,
     input_id: Int,
     op: OP,
     attributes: AttributeVector,
 ](
     inputs: List[Symbol],
     outputs: List[Symbol],
-    mut grad: Tensor[dtype],
+    grad: MutTensorView[dt, _],
     mut parameters: Parameters,
 ):
     """Backward pass for dynamic operators."""
