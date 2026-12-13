@@ -1,9 +1,11 @@
+from std.math import exp
 from std.sys import size_of
 from std.testing import TestSuite, assert_almost_equal, assert_equal
 
 from magma import (
     ImmTensorView,
     MutTensorView,
+    OP,
     Tensor,
     TensorInput,
     TensorShape,
@@ -11,6 +13,9 @@ from magma import (
     dtype_byte_width,
     nelts_of,
 )
+from magma.autograd.attributes import AttributeVector
+from magma.autograd.ops.ops import forward_op
+from magma.utils.tensorutils import fill
 
 
 def scale_view[
@@ -123,6 +128,85 @@ def test_heterogeneous_tensor_input_pack_and_bytes() raises:
     assert_equal(out_ptr[unsafe_offset=0], Int32(10))
     assert_equal(out_ptr[unsafe_offset=1], Int32(20))
     assert_equal(out_ptr[unsafe_offset=2], Int32(30))
+
+
+def check_float_kernels[
+    dt: DType, tol: Float64
+]() raises where dt.is_floating_point():
+    comptime shape_a = TensorShape(2, 3)
+    comptime shape_b = TensorShape(3, 2)
+    comptime empty_attrs = AttributeVector()
+
+    var a = Tensor[dt](shape_a)
+    var b = Tensor[dt](shape_a)
+    for i in range(6):
+        a[i] = Scalar[dt](Float64(i + 1) * 0.5)
+        b[i] = Scalar[dt](1.0)
+
+    var res_add = Tensor[dt](shape_a)
+    forward_op[OP.ADD, shape_a, shape_a, empty_attrs](res_add, a, b)
+    for i in range(6):
+        assert_almost_equal(
+            Float64(res_add[i]),
+            Float64(i + 1) * 0.5 + 1.0,
+            atol=tol,
+            rtol=tol,
+        )
+
+    var w = Tensor[dt](shape_b)
+    fill(w, Scalar[dt](2.0))
+    var res_dot = Tensor[dt](2, 2)
+    forward_op[OP.DOT, shape_a, shape_b, empty_attrs](res_dot, a, w)
+    # Row 0: (0.5 + 1.0 + 1.5) * 2 = 6.0; Row 1: (2.0 + 2.5 + 3.0) * 2 = 15.0
+    assert_almost_equal(Float64(res_dot[0]), 6.0, atol=tol, rtol=tol)
+    assert_almost_equal(Float64(res_dot[2]), 15.0, atol=tol, rtol=tol)
+
+    var res_exp = Tensor[dt](shape_a)
+    forward_op[OP.EXP, shape_a, empty_attrs](res_exp, a)
+    assert_almost_equal(Float64(res_exp[0]), exp(0.5), atol=tol, rtol=tol)
+
+    var res_sum = Tensor[dt](1)
+    forward_op[OP.SUM, shape_a, empty_attrs](res_sum, a)
+    assert_almost_equal(Float64(res_sum[0]), 10.5, atol=tol, rtol=tol)
+
+    var res_mean = Tensor[dt](1)
+    forward_op[OP.MEAN, shape_a, empty_attrs](res_mean, a)
+    assert_almost_equal(Float64(res_mean[0]), 1.75, atol=tol, rtol=tol)
+
+    var res_t = Tensor[dt](shape_b)
+    forward_op[OP.TRANSPOSE, shape_a, empty_attrs](res_t, a)
+    assert_almost_equal(Float64(res_t[1]), Float64(a[3]), atol=tol, rtol=tol)
+
+
+def test_multi_dtype_kernels() raises:
+    check_float_kernels[DType.float64, 1e-12]()
+    check_float_kernels[DType.bfloat16, 2e-2]()
+    check_float_kernels[DType.float16, 1e-2]()
+
+    comptime shape_i = TensorShape(2, 3)
+    comptime empty_attrs = AttributeVector()
+    var x = Tensor[DType.int32](shape_i)
+    var y = Tensor[DType.int32](shape_i)
+    for i in range(6):
+        x[i] = Int32(i + 1)
+        y[i] = Int32(10)
+
+    var z = Tensor[DType.int32](shape_i)
+    forward_op[OP.ADD, shape_i, shape_i, empty_attrs](z, x, y)
+    assert_equal(z[0], Int32(11))
+    assert_equal(z[5], Int32(16))
+
+    var s = Tensor[DType.int32](1)
+    forward_op[OP.SUM, shape_i, empty_attrs](s, x)
+    assert_equal(s[0], Int32(21))
+
+    var r = Tensor[DType.int32](6)
+    forward_op[OP.RESHAPE, shape_i, empty_attrs](r, x)
+    assert_equal(r[4], Int32(5))
+
+    var tr = Tensor[DType.int32](3, 2)
+    forward_op[OP.TRANSPOSE, shape_i, empty_attrs](tr, x)
+    assert_equal(tr[1], Int32(4))
 
 
 def main() raises:

@@ -1,4 +1,4 @@
-from magma import Tensor, TensorShape, dtype
+from magma import ImmTensorView, MutTensorView, Tensor, TensorShape, dtype
 from magma.nn.model import Parameters
 from magma.utils.bytes import Bytes
 from magma.utils.tensorutils import broadcast_shapes
@@ -230,17 +230,32 @@ def dynamic_result_shape(
 
 
 def forward_op[
-    op: OP, t1_shape: TensorShape, attributes: AttributeVector
-](mut res: Tensor[dtype], t1: Tensor[dtype]):
+    dt: DType, //, op: OP, t1_shape: TensorShape, attributes: AttributeVector
+](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]):
     """Forward pass for unary operators."""
     comptime if op == OP.EXP:
-        EXP.forward[t1_shape](res, t1)
+        comptime if dt.is_floating_point():
+            EXP.forward[t1_shape](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.EXP requires floating-point dtype, got {dt}"
     elif op == OP.LOG:
-        LOG.forward[t1_shape](res, t1)
+        comptime if dt.is_floating_point():
+            LOG.forward[t1_shape](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.LOG requires floating-point dtype, got {dt}"
     elif op == OP.SUM:
         SUM.forward[t1_shape, attributes](res, t1)
     elif op == OP.MEAN:
-        MEAN.forward[t1_shape, attributes](res, t1)
+        comptime if dt.is_floating_point():
+            MEAN.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.MEAN requires floating-point dtype, got {dt}"
     elif op == OP.MAX:
         MAX.forward[t1_shape, attributes](res, t1)
     elif op == OP.FLATTEN:
@@ -248,13 +263,28 @@ def forward_op[
     elif op == OP.RESHAPE:
         RESHAPE.forward[t1_shape](res, t1)
     elif op == OP.SIGMOID:
-        SIGMOID.forward[t1_shape](res, t1)
+        comptime if dt.is_floating_point():
+            SIGMOID.forward[t1_shape](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.SIGMOID requires floating-point dtype, got {dt}"
     elif op == OP.RELU:
         RELU.forward[t1_shape](res, t1)
     elif op == OP.LEAKYRELU:
-        LEAKYRELU.forward[t1_shape, attributes](res, t1)
+        comptime if dt.is_floating_point():
+            LEAKYRELU.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.LEAKYRELU requires floating-point dtype, got {dt}"
     elif op == OP.TANH:
-        TANH.forward[t1_shape](res, t1)
+        comptime if dt.is_floating_point():
+            TANH.forward[t1_shape](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.TANH requires floating-point dtype, got {dt}"
     elif op == OP.TRANSPOSE:
         TRANSPOSE.forward[t1_shape, attributes](res, t1)
     elif op == OP.MAXPOOL2D:
@@ -272,11 +302,17 @@ def forward_op[
 
 
 def forward_op[
+    dt: DType,
+    //,
     op: OP,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     attributes: AttributeVector,
-](mut res: Tensor[dtype], t1: Tensor[dtype], t2: Tensor[dtype]):
+](
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+):
     """Forward pass for binary operators."""
     comptime if op == OP.ADD:
         ADD.forward[t1_shape, t2_shape](res, t1, t2)
@@ -285,9 +321,19 @@ def forward_op[
     elif op == OP.MUL:
         MUL.forward[t1_shape, t2_shape](res, t1, t2)
     elif op == OP.DIV:
-        DIV.forward[t1_shape, t2_shape](res, t1, t2)
+        comptime if dt.is_floating_point():
+            DIV.forward[t1_shape, t2_shape](res, t1, t2)
+        else:
+            comptime assert (
+                False
+            ), t"OP.DIV requires floating-point dtype, got {dt}"
     elif op == OP.POW:
-        POW.forward[t1_shape, t2_shape](res, t1, t2)
+        comptime if dt.is_floating_point():
+            POW.forward[t1_shape, t2_shape](res, t1, t2)
+        else:
+            comptime assert (
+                False
+            ), t"OP.POW requires floating-point dtype, got {dt}"
     elif op == OP.DOT:
         DOT.forward[t1_shape, t2_shape](res, t1, t2)
     else:
@@ -295,22 +341,29 @@ def forward_op[
 
 
 def forward_op[
+    dt: DType,
+    //,
     op: OP,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
     t3_shape: TensorShape,
     attributes: AttributeVector,
 ](
-    mut res: Tensor[dtype],
-    t1: Tensor[dtype],
-    t2: Tensor[dtype],
-    t3: Tensor[dtype],
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+    t3: ImmTensorView[dt, _],
 ):
     """Forward pass for ternary operators."""
     comptime if op == OP.CONV2D:
-        CONV2D.forward[t1_shape, t2_shape, t3_shape, attributes](
-            res, t1, t2, t3
-        )
+        comptime if dt.is_floating_point():
+            CONV2D.forward[t1_shape, t2_shape, t3_shape, attributes](
+                res, t1, t2, t3
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.CONV2D requires floating-point dtype, got {dt}"
     elif op == OP.FMA:
         FMA.forward[t1_shape, t2_shape, t3_shape](res, t1, t2, t3)
     else:
@@ -331,35 +384,76 @@ def forward_op[
 
 
 def backward_op[
+    dt: DType,
+    //,
     tensor_id: Int,
     op: OP,
     ug_shape: TensorShape,
     t1_shape: TensorShape,
     attributes: AttributeVector,
-](ug: Tensor[dtype], t1: Tensor[dtype], mut grad: Tensor[dtype]):
+](
+    ug: ImmTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    grad: MutTensorView[dt, _],
+):
     """Backward pass for unary operators."""
     comptime if op == OP.EXP:
-        EXP.backward[ug_shape, t1_shape](ug, t1, grad)
+        comptime if dt.is_floating_point():
+            EXP.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.EXP requires floating-point dtype, got {dt}"
     elif op == OP.LOG:
-        LOG.backward[ug_shape, t1_shape](ug, t1, grad)
+        comptime if dt.is_floating_point():
+            LOG.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.LOG requires floating-point dtype, got {dt}"
     elif op == OP.SUM:
         SUM.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.MEAN:
-        MEAN.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        comptime if dt.is_floating_point():
+            MEAN.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.MEAN requires floating-point dtype, got {dt}"
     elif op == OP.MAX:
-        MAX.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        comptime if dt.is_floating_point():
+            MAX.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.MAX backward requires floating-point dtype, got {dt}"
     elif op == OP.FLATTEN:
         FLATTEN.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.RESHAPE:
         RESHAPE.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.SIGMOID:
-        SIGMOID.backward[ug_shape, t1_shape](ug, t1, grad)
+        comptime if dt.is_floating_point():
+            SIGMOID.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.SIGMOID requires floating-point dtype, got {dt}"
     elif op == OP.RELU:
         RELU.backward[ug_shape, t1_shape](ug, t1, grad)
     elif op == OP.LEAKYRELU:
-        LEAKYRELU.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        comptime if dt.is_floating_point():
+            LEAKYRELU.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.LEAKYRELU requires floating-point dtype, got {dt}"
     elif op == OP.TANH:
-        TANH.backward[ug_shape, t1_shape](ug, t1, grad)
+        comptime if dt.is_floating_point():
+            TANH.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.TANH requires floating-point dtype, got {dt}"
     elif op == OP.TRANSPOSE:
         TRANSPOSE.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.MAXPOOL2D:
@@ -377,6 +471,8 @@ def backward_op[
 
 
 def backward_op[
+    dt: DType,
+    //,
     tensor_id: Int,
     op: OP,
     ug_shape: TensorShape,
@@ -384,10 +480,10 @@ def backward_op[
     t2_shape: TensorShape,
     attributes: AttributeVector,
 ](
-    ug: Tensor[dtype],
-    t1: Tensor[dtype],
-    t2: Tensor[dtype],
-    mut grad: Tensor[dtype],
+    ug: ImmTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+    grad: MutTensorView[dt, _],
 ):
     """Backward pass for binary operators."""
     comptime if op == OP.ADD:
@@ -397,9 +493,23 @@ def backward_op[
     elif op == OP.MUL:
         MUL.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     elif op == OP.DIV:
-        DIV.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
+        comptime if dt.is_floating_point():
+            DIV.backward[tensor_id, ug_shape, t1_shape, t2_shape](
+                ug, t1, t2, grad
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.DIV requires floating-point dtype, got {dt}"
     elif op == OP.POW:
-        POW.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
+        comptime if dt.is_floating_point():
+            POW.backward[tensor_id, ug_shape, t1_shape, t2_shape](
+                ug, t1, t2, grad
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.POW requires floating-point dtype, got {dt}"
     elif op == OP.DOT:
         DOT.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
     else:
@@ -407,6 +517,8 @@ def backward_op[
 
 
 def backward_op[
+    dt: DType,
+    //,
     tensor_id: Int,
     op: OP,
     ug_shape: TensorShape,
@@ -415,17 +527,22 @@ def backward_op[
     t3_shape: TensorShape,
     attributes: AttributeVector,
 ](
-    ug: Tensor[dtype],
-    t1: Tensor[dtype],
-    t2: Tensor[dtype],
-    t3: Tensor[dtype],
-    mut grad: Tensor[dtype],
+    ug: ImmTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+    t3: ImmTensorView[dt, _],
+    grad: MutTensorView[dt, _],
 ):
     """Backward pass for ternary operators."""
     comptime if op == OP.CONV2D:
-        CONV2D.backward[
-            tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
-        ](ug, t1, t2, t3, grad)
+        comptime if dt.is_floating_point():
+            CONV2D.backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
+            ](ug, t1, t2, t3, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.CONV2D requires floating-point dtype, got {dt}"
     elif op == OP.FMA:
         FMA.backward[tensor_id, ug_shape, t1_shape, t2_shape, t3_shape](
             ug, t1, t2, t3, grad
