@@ -1,4 +1,5 @@
 from .basics import CAST
+from .embedding import EMBEDDING
 from .ops import (
     OP,
     static_result_dtype,
