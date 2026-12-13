@@ -1,4 +1,11 @@
-from .tensor import Tensor, TensorShape
+from .tensor import (
+    ImmTensorView,
+    MutTensorView,
+    Tensor,
+    TensorInput,
+    TensorShape,
+    TensorView,
+)
 from .model import Model
 
 from .layers.linear import Linear
