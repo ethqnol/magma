@@ -25,13 +25,13 @@ Built on top of MLIR technology, Mojo combines Python-like ergonomics with syste
   - Element-wise & linear algebra: `ADD`, `SUB`, `MUL`, `DIV`, `EXP`, `LOG`, `POW`, `FMA`, `CLIP`, `DOT` (generalized N-D batched matmul with broadcasting and tiled SIMD GEMM), `CAST`
   - Reductions: `SUM`, `MEAN`, `MAX` (full-tensor and axis reductions)
   - Shape & dynamic tensor ops: `RESHAPE`, `FLATTEN`, `TRANSPOSE`, `SQUEEZE`, `UNSQUEEZE`, `SLICE`, `CONCAT`, `SPLIT`
-  - Spatial & sequence ops: `CONV2D`, `MAXPOOL2D` (stride, padding, and dilation), `EMBEDDING`, `CROSS_ENTROPY_IDX`
+  - Spatial, sequence, & normalization ops: `CONV2D`, `MAXPOOL2D` (stride, padding, and dilation), `EMBEDDING`, `CROSS_ENTROPY_IDX`, `LAYERNORM`, `RMSNORM`
 - **Multi-DType & Integer Index Support**:
   - Floating-point compute across `float32`, `float64`, `float16`, and `bfloat16` with higher-precision accumulation where needed (`accum_dtype`) and mixed-precision graphs via `g.cast(...)` / `OP.CAST`
   - Integer & boolean index/input tensors (`int32`, `int64`, `bool`) backed by `TensorInput`, origin-tracked `TensorView` (`ImmTensorView`, `MutTensorView`), heterogeneous 64-byte aligned `Collection` storage, and heterogeneous variadic `Model.forward` / `Model.inference` / `Model.run`
 - **Neural Network API (`magma.nn`)**:
-  - Layers: `Linear` (2D and N-D sequence support), `Conv2d`, `MaxPool2d`, `Embedding`
-  - Activations: `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax`
+  - Layers: `Linear` (2D and N-D sequence support, optional bias), `Conv2d`, `MaxPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `SwiGLU`
+  - Activations: `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `SiLU`, `GELU` (exact & `tanh`), `Softmax`, `LogSoftmax`
   - Losses: `MSELoss`, `CrossEntropyLoss` (one-hot and 2D/3D integer-target logits)
   - Optimizers: `Adam` (`magma.nn.optim`) with mixed-precision moment accumulation
   - Tensor container (`Tensor[dtype]`, `TensorView`, `TensorShape`), weight initializers (`rand_uniform`, `rand_normal`), `Dataset` / `DataLoader`
@@ -149,7 +149,7 @@ magma/
 │   ├── symbol.mojo          # Typed tensor Symbol metadata
 │   ├── attributes.mojo      # Compile-time operator attributes
 │   ├── params.mojo          # Parameter initializer specs (Param)
-│   └── ops/                 # Forward/backward kernels (basics, matmul, conv, pool, mlops, dynamics, embedding, loss_ops)
+│   └── ops/                 # Forward/backward kernels (basics, matmul, conv, pool, mlops, dynamics, embedding, loss_ops, norm)
 ├── nn/
 │   ├── tensor.mojo          # N-dimensional Tensor[dtype], TensorView, TensorInput, and TensorShape
 │   ├── model.mojo           # Compile-time Model[graph] execution & backprop engine
@@ -157,7 +157,7 @@ magma/
 │   ├── activations.mojo     # Activation modules
 │   ├── loss.mojo            # Loss modules (MSELoss, CrossEntropyLoss)
 │   ├── initializers.mojo    # Weight initialization helpers
-│   └── layers/              # High-level layers (Linear, Conv2d, MaxPool2d, Embedding)
+│   └── layers/              # High-level layers (Linear, Conv2d, MaxPool2d, Embedding, LayerNorm, RMSNorm, SwiGLU)
 └── utils/                   # Collection, tensorutils, datasets, dataloader, ONNX, Python interop
 examples/                    # Runnable Mojo training/inference demos & PyTorch equivalents
 scripts/
@@ -184,8 +184,9 @@ tests/
 - [x] `Linear`, `Conv2d`, and `MaxPool2d`
 - [x] `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax`
 - [x] `Embedding` layer and 2D/3D integer-target `CrossEntropyLoss`
-- [ ] Normalization layers: `LayerNorm`, `RMSNorm`, `BatchNorm2d`
-- [ ] Modern activations & gated MLPs: `GELU`, `SiLU`, `SwiGLU`
+- [x] Normalization layers: `LayerNorm`, `RMSNorm`
+- [ ] Spatial normalization: `BatchNorm2d`
+- [x] Modern activations & gated MLPs: `GELU`, `SiLU`, `SwiGLU`
 - [ ] Sequence & attention building blocks: `Dropout`, causal `MultiHeadAttention`, rotary embeddings (`RoPE`)
 - [ ] End-to-end pure-Mojo Transformer language model training and inference example
 

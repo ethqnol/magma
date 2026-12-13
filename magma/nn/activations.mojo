@@ -49,3 +49,17 @@ def LogSoftmax(mut g: Graph, input: Symbol, axis: Int) -> Symbol:
     var log_values = g.op(OP.LOG, sum_values)
 
     return g.op(OP.SUB, input_minus_max, log_values)
+
+
+def SiLU(mut g: Graph, input: Symbol) -> Symbol:
+    """Sigmoid Linear Unit activation: `x * sigmoid(x)`."""
+    return g.op(OP.SILU, input)
+
+
+def GELU(mut g: Graph, input: Symbol, approximate: String = "none") -> Symbol:
+    """Gaussian Error Linear Unit activation (`'none'` or `'tanh'`)."""
+    return g.op(
+        OP.GELU,
+        input,
+        attributes=AttributeVector(Attribute("approximate", approximate)),
+    )
