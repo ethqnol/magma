@@ -9,7 +9,21 @@ def Linear(
     n_outputs: Int,
     bias: Bool = True,
 ) -> Symbol:
-    """A fully connected layer."""
+    """Fully connected linear projection: $y = x W + b$.
+
+    Supports arbitrary leading batch dimensions `(*, in_features)` and
+    inherits `inputs.dtype`. When `bias=True`, the bias parameter is created
+    with `weight_decay=False`.
+
+    Args:
+        g: Computation graph to append the layer to.
+        inputs: Input tensor symbol of shape `(*, in_features)`.
+        n_outputs: Number of output features.
+        bias: Whether to include an additive bias parameter.
+
+    Returns:
+        Output tensor symbol of shape `(*, n_outputs)`.
+    """
     var in_features = inputs.shape[inputs.shape.rank() - 1]
     var bound = Float64(q_sqrt(Scalar[dtype](in_features)))
     var weights = g.param(
