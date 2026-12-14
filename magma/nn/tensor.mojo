@@ -227,6 +227,13 @@ comptime MutTensorView[dtype: DType, origin: MutOrigin] = TensorView[
 
 
 struct Tensor[dtype: DType](Copyable, Movable, TensorInput, Writable):
+    """Owning N-dimensional contiguous tensor parameterized by `dtype`.
+
+    Supports floating-point (`float16`, `bfloat16`, `float32`, `float64`),
+    integral (`int32`, `int64`), and `bool` elements, zero-copy `view()` /
+    `mut_view()` borrows, and elementwise `.cast[target_dt]()`.
+    """
+
     comptime ElementDType = Self.dtype
 
     var _data: List[Scalar[Self.dtype]]
