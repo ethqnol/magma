@@ -67,40 +67,6 @@ struct TensorShape(Equatable, TrivialRegisterPassable, Writable):
             result[i] = result[i + 1] * self._shape[i + 1]
         return result
 
-    @inline(.nodebug)
-    def copy_bytes_to(self, dst: MutPointer[UInt8, _]):
-        unsafe_memcpy(
-            dest=dst,
-            src=self._data.unsafe_ptr().as_imm().unsafe_bitcast[UInt8](),
-            count=self.num_elements() * size_of[Scalar[Self.dtype]](),
-        )
-
-    @inline(.nodebug)
-    def view(self) -> ImmTensorView[Self.dtype, origin_of(self._data)]:
-        return ImmTensorView[Self.dtype, origin_of(self._data)](
-            self._data.unsafe_ptr().as_imm(), self._shape
-        )
-
-    @inline(.nodebug)
-    def mut_view(mut self) -> MutTensorView[Self.dtype, origin_of(self._data)]:
-        return MutTensorView[Self.dtype, origin_of(self._data)](
-            self._data.unsafe_ptr(), self._shape
-        )
-
-    def cast[target_dt: DType](self) -> Tensor[target_dt]:
-        """Return a copy of this tensor cast elementwise to `target_dt`."""
-        var res = Tensor[target_dt](self._shape)
-        var src_ptr = self._data.unsafe_ptr()
-        var dst_ptr = res.data()
-
-        def vec_cast[w: Int](i: Int) {imm src_ptr, imm dst_ptr}:
-            dst_ptr.unsafe_store(
-                i, src_ptr.unsafe_load[width=w](i).cast[target_dt]()
-            )
-
-        vectorize[simd_width_of[Self.dtype]()](self.num_elements(), vec_cast)
-        return res^
-
     def write_to(self, mut writer: Some[Writer]):
         writer.write("(")
         for i in range(self._rank):
