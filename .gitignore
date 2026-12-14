@@ -20,4 +20,7 @@ skills-lock.json
 examples/data/yolov8n.onnx
 
 *.DS_Store
-.agents/
+docs/node_modules/
+docs/build/
+docs/.docusaurus/
+docs/docs/api/

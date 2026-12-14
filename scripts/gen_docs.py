@@ -69,7 +69,7 @@ def escape_mdx_text(text: str) -> str:
                 escaped_parts.append(tok)
             else:
                 tok = tok.replace("{", r"\{").replace("}", r"\}")
-                tok = re.sub(r"<(?=[A-Za-z_/])", "&lt;", tok)
+                tok = tok.replace("<", "&lt;")
                 escaped_parts.append(tok)
         out_lines.append("".join(escaped_parts))
 
@@ -351,9 +351,10 @@ def generate_package(
         index_lines.append("")
         for mod in sorted(regular_mods, key=lambda m: m.get("name", "")):
             mname = mod.get("name", "")
+            fname = f"{mname}_module.md" if mname == pkg_name else f"{mname}.md"
             msum = escape_mdx_text((mod.get("summary") or "").strip())
             suffix = f" — {msum}" if msum else ""
-            index_lines.append(f"- [`{qual_name}.{mname}`](./{mname}.md){suffix}")
+            index_lines.append(f"- [`{qual_name}.{mname}`](./{fname}){suffix}")
         index_lines.append("")
 
     if init_mod:
@@ -382,8 +383,9 @@ def generate_package(
 
     for mod in sorted(regular_mods, key=lambda m: m.get("name", "")):
         mname = mod.get("name", "")
+        fname = f"{mname}_module.md" if mname == pkg_name else f"{mname}.md"
         md = render_module_markdown(mod, f"{qual_name}.{mname}", mname)
-        (out_dir / f"{mname}.md").write_text(md, encoding="utf-8")
+        (out_dir / fname).write_text(md, encoding="utf-8")
         count += 1
 
     for idx, sub in enumerate(sorted(subpackages, key=lambda p: p.get("name", "")), start=1):

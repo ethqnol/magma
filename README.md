@@ -162,7 +162,9 @@ magma/
 └── utils/                   # Collection, tensorutils, datasets, dataloader, ONNX, Python interop
 examples/                    # Runnable Mojo training/inference demos & PyTorch equivalents
 scripts/
+├── gen_docs.py              # Auto-generate Docusaurus API reference from mojo doc
 └── run_tests.mojo           # Parallel test runner (--suite, -j, --single-threaded)
+docs/                        # Docusaurus documentation site (with KaTeX math)
 tests/
 ├── mojo/                    # Pure-Mojo operator, autograd, and utility test suites
 └── python/                  # Numerical parity tests against PyTorch & NumPy
@@ -204,7 +206,7 @@ tests/
 - [x] Pure-Mojo unit test suite and automated PyTorch/NumPy numerical parity tests
 - [x] Parallel test runner (`scripts/run_tests.mojo`) with configurable worker concurrency (`-j` / `--single-threaded`) and aggregated suite summaries
 - [ ] Comprehensive Google-style docstrings across all public structs, traits, functions, and methods (`Parameters`, `Args`, `Returns`, `Raises`, `Examples`, and LaTeX math)
-- [ ] Auto-generated API reference documentation site built from source docstrings (e.g., Astro Starlight or Docusaurus)
+- [x] Auto-generated API reference documentation site built from source docstrings (Docusaurus + `mojo doc` + KaTeX)
 - [ ] Expanded ONNX import/export operator coverage for normalization and attention graphs
 - [ ] Reproducible microbenchmark suite for GEMM, Conv2D, and end-to-end training throughput
 
