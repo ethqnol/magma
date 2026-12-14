@@ -153,7 +153,8 @@ magma/
 ├── nn/
 │   ├── tensor.mojo          # N-dimensional Tensor[dtype], TensorView, TensorInput, and TensorShape
 │   ├── model.mojo           # Compile-time Model[graph] execution & backprop engine
-│   ├── optim.mojo           # Optimizers (Adam)
+│   ├── optim.mojo           # Optimizers (Adam, AdamW, SGD) and clip_grad_norm
+│   ├── schedulers.mojo      # Learning rate schedulers (LinearLR, CosineAnnealingLR, WarmupCosineLR)
 │   ├── activations.mojo     # Activation modules
 │   ├── loss.mojo            # Loss modules (MSELoss, CrossEntropyLoss)
 │   ├── initializers.mojo    # Weight initialization helpers
@@ -193,8 +194,8 @@ tests/
 ### Optimization & Training
 - [x] `Optimizer` trait and SIMD-vectorized `Adam` with hoisted `Float64` bias correction
 - [x] Per-parameter `weight_decay` flag on `Symbol` and `Graph.param`
-- [ ] `AdamW` (decoupled weight decay using `Symbol.weight_decay`) and `SGD` with momentum
-- [ ] Learning rate schedulers (cosine annealing, linear warmup) and global gradient norm clipping
+- [x] `AdamW` (decoupled weight decay using `Symbol.weight_decay`) and `SGD` with momentum
+- [x] Learning rate schedulers (cosine annealing, linear warmup) and global gradient norm clipping
 - [ ] Native checkpoint serialization (`safetensors` / binary weight snapshots) without Python dependencies
 
 ### Ecosystem & Tooling
