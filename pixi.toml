@@ -16,6 +16,7 @@ example-housing = { cmd = "mojo run -I . examples/housing.mojo" }
 example-sin = { cmd = "mojo run -I . examples/sin_estimate.mojo" }
 example-mnist = { cmd = "mojo run -I . examples/mnist.mojo" }
 example-mnist-load = { cmd = "mojo run -I . examples/mnist_load_model.mojo" }
+example-transformer = { cmd = "mojo run -I . examples/tiny_gpt.mojo" }
 docs-gen = { cmd = "python scripts/gen_docs.py" }
 docs-build = { cmd = "npm --prefix docs run build", depends-on = ["docs-gen"] }
 docs-serve = { cmd = "npm --prefix docs run start", depends-on = ["docs-gen"] }
