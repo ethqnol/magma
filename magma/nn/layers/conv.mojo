@@ -15,7 +15,20 @@ def Conv2d(
     stride: IndexList[2] = IndexList[2](1),
     dilation: IndexList[2] = IndexList[2](1),
 ) -> Symbol:
-    """A 2D Convolution Layer."""
+    """2D convolution layer over NCHW tensors.
+
+    Args:
+        g: Computation graph to append the layer to.
+        inputs: Input tensor symbol of shape `(N, C_in, H, W)`.
+        out_channels: Number of output channels `C_out`.
+        kernel_size: Spatial kernel height and width `(kH, kW)`.
+        padding: Zero-padding added to height and width `(pH, pW)`.
+        stride: Convolution stride `(sH, sW)`.
+        dilation: Kernel element spacing `(dH, dW)`.
+
+    Returns:
+        Output tensor symbol of shape `(N, out_channels, H_out, W_out)`.
+    """
     var in_channels: Int = inputs.shape[1]
     var fan_in = Scalar[dtype](in_channels * kernel_size[0] * kernel_size[1])
     var bound = Float64(q_sqrt(fan_in))

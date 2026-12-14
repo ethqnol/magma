@@ -20,7 +20,19 @@ def MaxPool2d(
     padding: IndexList[2] = IndexList[2](0),
     dilation: IndexList[2] = IndexList[2](1),
 ) -> Symbol:
-    """A 2D Max Pooling Layer."""
+    """2D max pooling layer with optional scalar stride.
+
+    Args:
+        g: Computation graph to append the layer to.
+        inputs: Input tensor symbol of shape `(N, C, H, W)`.
+        kernel_size: Pooling window size `(kH, kW)`.
+        stride: Optional scalar stride (defaults to `kernel_size`).
+        padding: Implicit zero-padding `(pH, pW)`.
+        dilation: Element spacing inside the pooling window `(dH, dW)`.
+
+    Returns:
+        Pooled tensor symbol of shape `(N, C, H_out, W_out)`.
+    """
     var stride_temp = set_static_stride(kernel_size, stride)
     return MaxPool2d(g, inputs, kernel_size, stride_temp, padding, dilation)
 
@@ -33,7 +45,19 @@ def MaxPool2d(
     padding: IndexList[2] = IndexList[2](0),
     dilation: IndexList[2] = IndexList[2](1),
 ) -> Symbol:
-    """A 2D Max Pooling Layer."""
+    """2D max pooling layer with explicit 2D stride.
+
+    Args:
+        g: Computation graph to append the layer to.
+        inputs: Input tensor symbol of shape `(N, C, H, W)`.
+        kernel_size: Pooling window size `(kH, kW)`.
+        stride: Pooling stride `(sH, sW)`.
+        padding: Implicit zero-padding `(pH, pW)`.
+        dilation: Element spacing inside the pooling window `(dH, dW)`.
+
+    Returns:
+        Pooled tensor symbol of shape `(N, C, H_out, W_out)`.
+    """
     return g.op(
         OP.MAXPOOL2D,
         inputs,
