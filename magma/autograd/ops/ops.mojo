@@ -5,6 +5,7 @@ from magma.utils.tensorutils import broadcast_shapes
 
 from ..attributes import AttributeVector
 from ..symbol import Symbol
+from .attention_ops import CAUSAL_MASK, ROPE
 from .basics import (
     ADD,
     CAST,
@@ -82,6 +83,8 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime LAYERNORM = OP(34, "LAYERNORM")
     comptime RMSNORM = OP(35, "RMSNORM")
     comptime DROPOUT = OP(36, "DROPOUT")
+    comptime ROPE = OP(37, "ROPE")
+    comptime CAUSAL_MASK = OP(38, "CAUSAL_MASK")
 
     var id: UInt8
     var name: Bytes[16]
@@ -168,6 +171,10 @@ def static_result_shape(
         return GELU.result_shape(t1_shape)
     elif op == OP.DROPOUT:
         return DROPOUT.result_shape(t1_shape)
+    elif op == OP.ROPE:
+        return ROPE.result_shape(t1_shape)
+    elif op == OP.CAUSAL_MASK:
+        return CAUSAL_MASK.result_shape(t1_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1)
@@ -351,6 +358,20 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.GELU requires floating-point dtype, got {dt}"
+    elif op == OP.ROPE:
+        comptime if dt.is_floating_point():
+            ROPE.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.ROPE requires floating-point dtype, got {dt}"
+    elif op == OP.CAUSAL_MASK:
+        comptime if dt.is_floating_point():
+            CAUSAL_MASK.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.CAUSAL_MASK requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -551,6 +572,20 @@ def backward_op[
             comptime assert (
                 False
             ), t"OP.GELU requires floating-point dtype, got {dt}"
+    elif op == OP.ROPE:
+        comptime if dt.is_floating_point():
+            ROPE.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.ROPE requires floating-point dtype, got {dt}"
+    elif op == OP.CAUSAL_MASK:
+        comptime if dt.is_floating_point():
+            CAUSAL_MASK.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.CAUSAL_MASK requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
