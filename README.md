@@ -163,7 +163,7 @@ magma/
 │   ├── symbol.mojo          # Typed tensor Symbol metadata
 │   ├── attributes.mojo      # Compile-time operator attributes
 │   ├── params.mojo          # Parameter initializer specs (Param)
-│   └── ops/                 # Forward/backward kernels (basics, matmul, conv, pool, mlops, dynamics, embedding, loss_ops, norm, dropout)
+│   └── ops/                 # Forward/backward kernels (basics, matmul, conv, pool, mlops, dynamics, embedding, loss_ops, norm, dropout, attention_ops)
 ├── nn/
 │   ├── tensor.mojo          # N-dimensional Tensor[dtype], TensorView, TensorInput, and TensorShape
 │   ├── model.mojo           # Compile-time Model[graph] execution & backprop engine
@@ -172,7 +172,7 @@ magma/
 │   ├── activations.mojo     # Activation modules
 │   ├── loss.mojo            # Loss modules (MSELoss, CrossEntropyLoss)
 │   ├── initializers.mojo    # Weight initialization helpers
-│   └── layers/              # High-level layers (Linear, Conv2d, MaxPool2d, Embedding, LayerNorm, RMSNorm, SwiGLU, Dropout)
+│   └── layers/              # High-level layers (Linear, Conv2d, MaxPool2d, Embedding, LayerNorm, RMSNorm, SwiGLU, Dropout, RoPE, MultiHeadAttention)
 └── utils/                   # Collection, tensorutils, datasets, dataloader, ONNX, Python interop
 examples/                    # Runnable Mojo training/inference demos & PyTorch equivalents
 scripts/
@@ -205,7 +205,7 @@ tests/
 - [ ] Spatial normalization: `BatchNorm2d`
 - [x] Modern activations & gated MLPs: `GELU`, `SiLU`, `SwiGLU`
 - [x] Regularization & mode control: `Dropout` and `Model.train()` / `Model.eval()`
-- [ ] Sequence & attention building blocks: causal `MultiHeadAttention`, rotary embeddings (`RoPE`)
+- [x] Sequence & attention building blocks: causal `MultiHeadAttention` (with GQA), rotary embeddings (`RoPE`), `F.scaled_dot_product_attention`
 - [ ] End-to-end pure-Mojo Transformer language model training and inference example
 
 ### Optimization & Training
