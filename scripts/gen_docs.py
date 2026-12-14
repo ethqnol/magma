@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""Generate Docusaurus API reference Markdown from `mojo doc` JSON output."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_OUT_DIR = REPO_ROOT / "docs" / "docs" / "api"
+
+SKIP_DUNDERS = {
+    "__copyinit__",
+    "__moveinit__",
+    "__del__",
+    "__mlir_attr",
+}
+
+
+def is_public_name(name: str) -> bool:
+    """Return True for public declarations and user-facing dunder methods."""
+    if not name:
+        return False
+    if name in SKIP_DUNDERS:
+        return False
+    if name.startswith("__") and name.endswith("__"):
+        return name in {"__init__", "__getitem__", "__setitem__", "__len__", "__eq__", "__ne__"}
+    return not name.startswith("_")
+
+
+def escape_mdx_text(text: str) -> str:
+    """Escape raw `<`, `{`, `}` outside code spans, fences, and LaTeX math."""
+    if not text:
+        return ""
+
+    out_lines: list[str] = []
+    in_fence = False
+    in_display_math = False
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            out_lines.append(line)
+            continue
+        if in_fence:
+            out_lines.append(line)
+            continue
+        if stripped == "$$":
+            in_display_math = not in_display_math
+            out_lines.append(line)
+            continue
+        if in_display_math:
+            out_lines.append(line)
+            continue
+
+        # Split by inline code (`...`) and inline math ($...$) so we leave them untouched.
+        tokens = re.split(r"(`[^`]*`|\$\$[^$]+\$\$|\$[^$\n]+\$)", line)
+        escaped_parts: list[str] = []
+        for idx, tok in enumerate(tokens):
+            if idx % 2 == 1:
+                escaped_parts.append(tok)
+            else:
+                tok = tok.replace("{", r"\{").replace("}", r"\}")
+                tok = tok.replace("<", "&lt;")
+                escaped_parts.append(tok)
+        out_lines.append("".join(escaped_parts))
+
+    return "\n".join(out_lines)
+
+
+def escape_table_cell(text: str) -> str:
+    """Make text safe inside a single Markdown table cell."""
+    if not text:
+        return "—"
+    single = " ".join(line.strip() for line in text.splitlines() if line.strip())
+    single = single.replace("|", r"\|")
+    return escape_mdx_text(single)
+
+
+def clean_signature(sig: str) -> str:
+    """Normalize whitespace in a Mojo signature string."""
+    return sig.strip()
+
+
+def render_doc_body(summary: str, description: str) -> list[str]:
+    """Render summary and description paragraphs."""
+    lines: list[str] = []
+    summary = (summary or "").strip()
+    description = (description or "").strip()
+    if summary:
+        lines.append(escape_mdx_text(summary))
+        lines.append("")
+    if description:
+        lines.append(escape_mdx_text(description))
+        lines.append("")
+    return lines
+
+
+def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool = False) -> list[str]:
+    """Render a Parameters or Arguments Markdown table."""
+    filtered = [
+        item for item in items
+        if not (is_args and item.get("name") == "self")
+    ]
+    if not filtered:
+        return []
+
+    lines: list[str] = [f"**{heading}**", ""]
+    if is_args:
+        lines.append("| Name | Type | Default | Description |")
+        lines.append("| :--- | :--- | :--- | :--- |")
+        for item in filtered:
+            name = f"`{item.get('name', '')}`"
+            conv = item.get("convention", "")
+            typ = item.get("type", "")
+            type_str = f"`{conv} {typ}`" if conv and conv not in ("imm", "read") and typ else (f"`{typ}`" if typ else "—")
+            default = item.get("default")
+            default_str = f"`{default}`" if default not in (None, "") else "—"
+            desc = escape_table_cell(item.get("description", ""))
+            lines.append(f"| {name} | {type_str} | {default_str} | {desc} |")
+    else:
+        lines.append("| Name | Type | Default | Description |")
+        lines.append("| :--- | :--- | :--- | :--- |")
+        for item in filtered:
+            name = f"`{item.get('name', '')}`"
+            typ = item.get("type", "")
+            type_str = f"`{typ}`" if typ else "—"
+            default = item.get("default")
+            default_str = f"`{default}`" if default not in (None, "") else "—"
+            desc = escape_table_cell(item.get("description", ""))
+            lines.append(f"| {name} | {type_str} | {default_str} | {desc} |")
+    lines.append("")
+    return lines
+
+
+def render_function(func: dict[str, Any], heading_level: int = 3) -> list[str]:
+    """Render a function or method (including all overloads)."""
+    name = func.get("name", "")
+    overloads = func.get("overloads", [])
+    if not overloads:
+        return []
+
+    hashes = "#" * heading_level
+    lines: list[str] = [f"{hashes} `{name}`", ""]
+
+    for ov_idx, ov in enumerate(overloads):
+        if len(overloads) > 1:
+            lines.append(f"*Overload {ov_idx + 1}*")
+            lines.append("")
+
+        sig = clean_signature(ov.get("signature", ""))
+        if sig:
+            lines.extend(["```mojo", sig, "```", ""])
+
+        lines.extend(render_doc_body(ov.get("summary", ""), ov.get("description", "")))
+        lines.extend(render_params_table(ov.get("parameters", []), "Parameters", is_args=False))
+        lines.extend(render_params_table(ov.get("args", []), "Arguments", is_args=True))
+
+        ret = ov.get("returns")
+        if isinstance(ret, dict) and (ret.get("type") or ret.get("doc")):
+            ret_type = ret.get("type", "")
+            ret_doc = escape_mdx_text((ret.get("doc") or "").strip())
+            if ret_type and ret_doc:
+                lines.append(f"**Returns:** `{ret_type}` — {ret_doc}")
+            elif ret_type:
+                lines.append(f"**Returns:** `{ret_type}`")
+            elif ret_doc:
+                lines.append(f"**Returns:** {ret_doc}")
+            lines.append("")
+
+        raises_doc = (ov.get("raisesDoc") or "").strip()
+        if raises_doc:
+            lines.append(f"**Raises:** {escape_mdx_text(raises_doc)}")
+            lines.append("")
+
+    return lines
+
+
+def render_struct_or_trait(item: dict[str, Any], kind_label: str) -> list[str]:
+    """Render a struct or trait section."""
+    name = item.get("name", "")
+    lines: list[str] = [f"## `{kind_label} {name}`", ""]
+
+    sig = clean_signature(item.get("signature", ""))
+    if sig:
+        lines.extend(["```mojo", sig, "```", ""])
+
+    lines.extend(render_doc_body(item.get("summary", ""), item.get("description", "")))
+    lines.extend(render_params_table(item.get("parameters", []), "Parameters", is_args=False))
+
+    fields = [f for f in item.get("fields", []) if is_public_name(f.get("name", ""))]
+    if fields:
+        lines.append("**Fields**")
+        lines.append("")
+        lines.append("| Name | Type | Description |")
+        lines.append("| :--- | :--- | :--- |")
+        for field in fields:
+            fname = f"`{field.get('name', '')}`"
+            ftype = f"`{field.get('type', '')}`" if field.get("type") else "—"
+            fdesc = escape_table_cell(field.get("summary") or field.get("description") or "")
+            lines.append(f"| {fname} | {ftype} | {fdesc} |")
+        lines.append("")
+
+    aliases = [a for a in item.get("aliases", []) if is_public_name(a.get("name", ""))]
+    if aliases:
+        lines.append("**Comptime Aliases**")
+        lines.append("")
+        lines.append("| Name | Value | Description |")
+        lines.append("| :--- | :--- | :--- |")
+        for alias in aliases:
+            aname = f"`{alias.get('name', '')}`"
+            aval = f"`{alias.get('value', '')}`" if alias.get("value") else "—"
+            adesc = escape_table_cell(alias.get("summary") or alias.get("description") or "")
+            lines.append(f"| {aname} | {aval} | {adesc} |")
+        lines.append("")
+
+    methods = [m for m in item.get("functions", []) if is_public_name(m.get("name", ""))]
+    if methods:
+        lines.append("### Methods")
+        lines.append("")
+        for method in methods:
+            lines.extend(render_function(method, heading_level=4))
+
+    return lines
+
+
+def render_module_markdown(mod: dict[str, Any], qual_name: str, sidebar_label: str) -> str:
+    """Render a single Mojo module into a Docusaurus Markdown page."""
+    lines: list[str] = [
+        "---",
+        f'title: "{qual_name}"',
+        f'sidebar_label: "{sidebar_label}"',
+        "---",
+        "",
+        f"# `{qual_name}`",
+        "",
+    ]
+
+    lines.extend(render_doc_body(mod.get("summary", ""), mod.get("description", "")))
+
+    traits = [t for t in mod.get("traits", []) if is_public_name(t.get("name", ""))]
+    structs = [s for s in mod.get("structs", []) if is_public_name(s.get("name", ""))]
+    functions = [f for f in mod.get("functions", []) if is_public_name(f.get("name", ""))]
+    aliases = [a for a in mod.get("aliases", []) if is_public_name(a.get("name", ""))]
+
+    if aliases:
+        lines.append("## Comptime Constants & Aliases")
+        lines.append("")
+        lines.append("| Name | Value | Description |")
+        lines.append("| :--- | :--- | :--- |")
+        for alias in aliases:
+            aname = f"`{alias.get('name', '')}`"
+            aval = f"`{alias.get('value', '')}`" if alias.get("value") else "—"
+            adesc = escape_table_cell(alias.get("summary") or alias.get("description") or "")
+            lines.append(f"| {aname} | {aval} | {adesc} |")
+        lines.append("")
+
+    for trait in traits:
+        lines.extend(render_struct_or_trait(trait, "trait"))
+
+    for struct in structs:
+        lines.extend(render_struct_or_trait(struct, "struct"))
+
+    if functions:
+        lines.append("## Functions")
+        lines.append("")
+        for func in functions:
+            lines.extend(render_function(func, heading_level=3))
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def write_category_json(directory: Path, label: str, position: int) -> None:
+    """Write a Docusaurus `_category_.json` metadata file."""
+    meta = {
+        "label": label,
+        "position": position,
+        "link": {
+            "type": "doc",
+            "id": "/".join(directory.relative_to(DEFAULT_OUT_DIR.parent).parts + ("index",)),
+        },
+    }
+    (directory / "_category_.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+
+def generate_package(
+    pkg: dict[str, Any],
+    out_dir: Path,
+    qual_prefix: str,
+    position: int,
+    docs_root: Path,
+) -> int:
+    """Recursively write Markdown pages for a Mojo package and its submodules."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pkg_name = pkg.get("name", "")
+    qual_name = f"{qual_prefix}.{pkg_name}" if qual_prefix else pkg_name
+
+    # Write _category_.json pointing to index.md in this folder.
+    rel_doc_id = "/".join(out_dir.relative_to(docs_root).parts + ("index",))
+    cat_meta = {
+        "label": pkg_name,
+        "position": position,
+        "link": {"type": "doc", "id": rel_doc_id},
+    }
+    (out_dir / "_category_.json").write_text(
+        json.dumps(cat_meta, indent=2) + "\n", encoding="utf-8"
+    )
+
+    modules = pkg.get("modules", [])
+    subpackages = pkg.get("packages", [])
+
+    init_mod = next((m for m in modules if m.get("name") == "__init__"), None)
+    regular_mods = [m for m in modules if m.get("name") != "__init__"]
+
+    # Build package index page.
+    index_lines: list[str] = [
+        "---",
+        f'title: "{qual_name}"',
+        f'sidebar_label: "{pkg_name}"',
+        "---",
+        "",
+        f"# `{qual_name}`",
+        "",
+    ]
+    index_lines.extend(render_doc_body(pkg.get("summary", ""), pkg.get("description", "")))
+    if init_mod:
+        index_lines.extend(
+            render_doc_body(init_mod.get("summary", ""), init_mod.get("description", ""))
+        )
+
+    if subpackages:
+        index_lines.append("## Subpackages")
+        index_lines.append("")
+        for sub in sorted(subpackages, key=lambda p: p.get("name", "")):
+            sname = sub.get("name", "")
+            ssum = escape_mdx_text((sub.get("summary") or "").strip())
+            suffix = f" — {ssum}" if ssum else ""
+            index_lines.append(f"- [`{qual_name}.{sname}`](./{sname}/index.md){suffix}")
+        index_lines.append("")
+
+    if regular_mods:
+        index_lines.append("## Modules")
+        index_lines.append("")
+        for mod in sorted(regular_mods, key=lambda m: m.get("name", "")):
+            mname = mod.get("name", "")
+            fname = f"{mname}_module.md" if mname == pkg_name else f"{mname}.md"
+            msum = escape_mdx_text((mod.get("summary") or "").strip())
+            suffix = f" — {msum}" if msum else ""
+            index_lines.append(f"- [`{qual_name}.{mname}`](./{fname}){suffix}")
+        index_lines.append("")
+
+    if init_mod:
+        aliases = [a for a in init_mod.get("aliases", []) if is_public_name(a.get("name", ""))]
+        if aliases:
+            index_lines.append("## Package Constants & Aliases")
+            index_lines.append("")
+            index_lines.append("| Name | Value | Description |")
+            index_lines.append("| :--- | :--- | :--- |")
+            for alias in aliases:
+                aname = f"`{alias.get('name', '')}`"
+                aval = f"`{alias.get('value', '')}`" if alias.get("value") else "—"
+                adesc = escape_table_cell(alias.get("summary") or alias.get("description") or "")
+                index_lines.append(f"| {aname} | {aval} | {adesc} |")
+            index_lines.append("")
+
+        funcs = [f for f in init_mod.get("functions", []) if is_public_name(f.get("name", ""))]
+        if funcs:
+            index_lines.append("## Package Functions")
+            index_lines.append("")
+            for func in funcs:
+                index_lines.extend(render_function(func, heading_level=3))
+
+    (out_dir / "index.md").write_text("\n".join(index_lines).rstrip() + "\n", encoding="utf-8")
+    count = 1
+
+    for mod in sorted(regular_mods, key=lambda m: m.get("name", "")):
+        mname = mod.get("name", "")
+        fname = f"{mname}_module.md" if mname == pkg_name else f"{mname}.md"
+        md = render_module_markdown(mod, f"{qual_name}.{mname}", mname)
+        (out_dir / fname).write_text(md, encoding="utf-8")
+        count += 1
+
+    for idx, sub in enumerate(sorted(subpackages, key=lambda p: p.get("name", "")), start=1):
+        count += generate_package(
+            sub,
+            out_dir / sub.get("name", ""),
+            qual_name,
+            position=idx,
+            docs_root=docs_root,
+        )
+
+    return count
+
+
+def run_mojo_doc(package_path: Path) -> dict[str, Any]:
+    """Run `mojo doc -I . <package_path>` and return parsed JSON."""
+    cmd = ["mojo", "doc", "-I", str(REPO_ROOT), str(package_path)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        sys.stderr.write(proc.stderr)
+        raise SystemExit(f"mojo doc failed with exit code {proc.returncode}")
+    return json.loads(proc.stdout)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate Docusaurus API docs from mojo doc.")
+    parser.add_argument(
+        "--input-json",
+        type=Path,
+        default=None,
+        help="Optional pre-generated mojo doc JSON file.",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=DEFAULT_OUT_DIR,
+        help="Output directory for generated Markdown files (default: docs/docs/api).",
+    )
+    args = parser.parse_args()
+
+    if args.input_json is not None:
+        data = json.loads(args.input_json.read_text(encoding="utf-8"))
+    else:
+        data = run_mojo_doc(REPO_ROOT / "magma")
+
+    out_dir: Path = args.out_dir.resolve()
+    docs_root = out_dir.parent
+
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    decl = data["decl"]
+    # Root API category metadata.
+    api_cat = {
+        "label": "API Reference",
+        "position": 3,
+        "link": {"type": "doc", "id": "api/magma/index"},
+    }
+    (out_dir / "_category_.json").write_text(
+        json.dumps(api_cat, indent=2) + "\n", encoding="utf-8"
+    )
+
+    pages = generate_package(
+        decl,
+        out_dir / decl.get("name", "magma"),
+        qual_prefix="",
+        position=1,
+        docs_root=docs_root,
+    )
+    print(f"Generated {pages} API reference pages in {out_dir}")
+
+
+if __name__ == "__main__":
+    main()
