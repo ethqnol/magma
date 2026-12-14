@@ -2,15 +2,14 @@ from std.math import erf, exp, isnan, sqrt, tanh
 from std.testing import TestSuite, assert_almost_equal, assert_true
 from std.utils.numerics import isinf
 
-from magma import Graph, OP, Tensor, TensorShape
+from magma import Graph, OP, Symbol, Tensor, TensorShape
 from magma.autograd.params import Param
+import magma.nn.functional as F
 from magma.nn import (
-    GELU,
     LayerNorm,
     MSELoss,
     Model,
     RMSNorm,
-    SiLU,
     SwiGLU,
     optim,
 )
@@ -51,7 +50,7 @@ def test_silu_forward_backward_and_extreme() raises:
             TensorShape(2, 7),
             init=Param(materialize[vals]()),
         )
-        var y = SiLU(g, x)
+        var y = F.silu(g, x)
         var fanout = g.op(OP.MUL, x, 0.5)
         var out = g.op(OP.ADD, y, fanout)
         g.out(y)
@@ -86,7 +85,7 @@ def check_gelu_dtype[dt: DType, approx: String](atol: Float64) raises:
         var g = Graph(default_dtype=dt)
         var init_v = make_range_tensor[dt](TensorShape(2, 7), 0.35)
         var x = g.param(TensorShape(2, 7), init=Param(init_v), dtype=dt)
-        var y = GELU(g, x, approximate=approx)
+        var y = F.gelu(g, x, approximate=approx)
         g.out(y)
         g.loss(y)
         return g^
@@ -149,7 +148,8 @@ def test_layernorm_and_rmsnorm_invariants() raises:
             TensorShape(1, 7),
             init=Param(materialize[shifted]()),
         )
-        var ln = LayerNorm(g, x, eps=1e-5)
+        var norm = LayerNorm(eps=1e-5)
+        var ln = norm(g, x)
         g.out(ln)
         g.loss(ln)
         return g^
@@ -179,7 +179,13 @@ def test_layernorm_and_rmsnorm_invariants() raises:
         var g = Graph(default_dtype=dt)
         var init_x = make_range_tensor[dt](TensorShape(2, 3, 5), 0.3)
         var x = g.param(TensorShape(2, 3, 5), init=Param(init_x), dtype=dt)
-        var y = LayerNorm(g, x) if use_ln else RMSNorm(g, x)
+        var y: Symbol
+        comptime if use_ln:
+            var ln = LayerNorm()
+            y = ln(g, x)
+        else:
+            var rn = RMSNorm()
+            y = rn(g, x)
         var sum_y = g.op(OP.SUM, y)
         var aux_x = g.op(OP.SUM, g.op(OP.MUL, x, 0.25))
         var total = g.op(OP.ADD, sum_y, aux_x)
@@ -197,7 +203,13 @@ def test_layernorm_and_rmsnorm_invariants() raises:
             var g = Graph(default_dtype=dt)
             var init_x = make_range_tensor[dt](TensorShape(2, 3, 5), 0.3)
             var x = g.param(TensorShape(2, 3, 5), init=Param(init_x), dtype=dt)
-            var y = LayerNorm(g, x) if use_ln else RMSNorm(g, x)
+            var y: Symbol
+            comptime if use_ln:
+                var ln = LayerNorm()
+                y = ln(g, x)
+            else:
+                var rn = RMSNorm()
+                y = rn(g, x)
             var sum_y = g.op(OP.SUM, y)
             g.out(y)
             g.loss(sum_y)
@@ -235,9 +247,12 @@ def check_swiglu_block[dt: DType]() raises:
         var g = Graph(default_dtype=dt)
         var x = g.input(TensorShape(2, 3, 4), dtype=dt)
         var target = g.input(TensorShape(2, 3, 4), dtype=dt)
-        var h = SwiGLU(g, RMSNorm(g, x), hidden_dim=6, bias=False)
-        var y = LayerNorm(g, g.op(OP.ADD, x, h))
-        var loss = MSELoss(g, y, target)
+        var rn = RMSNorm()
+        var swiglu = SwiGLU(hidden_dim=6, bias=False)
+        var ln = LayerNorm()
+        var h = swiglu(g, rn(g, x))
+        var y = ln(g, g.op(OP.ADD, x, h))
+        var loss = MSELoss()(g, y, target)
         g.out(y)
         g.loss(loss)
         return g^

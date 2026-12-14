@@ -4,7 +4,8 @@ from std.utils.numerics import max_finite
 
 from magma import Graph, OP, Tensor, TensorShape
 from magma.autograd.params import Param
-from magma.nn import MSELoss, Model, ReLU, optim
+import magma.nn.functional as F
+from magma.nn import MSELoss, Model, optim
 from magma.utils.rand_utils import MersenneTwister
 
 from tests import to_numpy, to_tensor
@@ -43,9 +44,9 @@ def test_float64_mlp_adam_torch_parity() raises:
         var w2 = g.param(TensorShape(6, 2), init=Param(materialize[w2_init]()))
         var b2 = g.param(TensorShape(2), init=Param(materialize[b2_init]()))
 
-        var h = ReLU(g, g.op(OP.ADD, g.op(OP.DOT, x, w1), b1))
+        var h = F.relu(g, g.op(OP.ADD, g.op(OP.DOT, x, w1), b1))
         var pred = g.op(OP.ADD, g.op(OP.DOT, h, w2), b2)
-        var loss = MSELoss(g, pred, y)
+        var loss = MSELoss()(g, pred, y)
         g.out(pred)
         g.loss(loss)
         return g^
@@ -147,7 +148,7 @@ def test_bfloat16_cast_linear_torch_parity() raises:
         )
         var lin = g.op(OP.ADD, g.op(OP.DOT, x, w), b)
         var logits_f32 = g.cast(lin, DType.float32)
-        var loss = MSELoss(g, logits_f32, y)
+        var loss = MSELoss()(g, logits_f32, y)
         g.out(logits_f32)
         g.loss(loss)
         return g^

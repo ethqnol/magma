@@ -1,10 +1,21 @@
 from std.time import monotonic as now
 
 import magma.nn as nn
+import magma.nn.functional as F
 from magma import Graph, OP, Symbol, Tensor, TensorShape
-from magma.nn import optim
+from magma.nn import Module, optim
 from magma.utils.dataloader import DataLoader
 from magma.utils.datasets import BostonHousing
+
+
+struct LinearRegression(Copyable, Module, Movable):
+    var linear: nn.Linear
+
+    def __init__(out self, n_inputs: Int, n_outputs: Int):
+        self.linear = nn.Linear(n_inputs, n_outputs)
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return self.linear(g, x)
 
 
 def linear_regression(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
@@ -13,10 +24,11 @@ def linear_regression(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
     var x = g.input(TensorShape(batch_size, n_inputs))
     var y_true = g.input(TensorShape(batch_size, n_outputs))
 
-    var y_pred = nn.Linear(g, x, n_outputs)
+    var net = LinearRegression(n_inputs, n_outputs)
+    var y_pred = net(g, x)
     g.out(y_pred)
 
-    var loss = nn.MSELoss(g, y_pred, y_true)
+    var loss = F.mse_loss(g, y_pred, y_true)
     g.loss(loss)
 
     return g^

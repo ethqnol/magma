@@ -6,7 +6,8 @@ from std.testing import TestSuite, assert_almost_equal
 
 from magma import dtype
 from magma.autograd import Graph, OP
-from magma.nn import Tensor, TensorShape, Model, ReLU, MSELoss, optim
+import magma.nn.functional as F
+from magma.nn import Tensor, TensorShape, Model, MSELoss, optim
 from magma.utils.rand_utils import MersenneTwister
 from magma.autograd.params import Param
 
@@ -34,7 +35,7 @@ def create_simple_nn(
     var x1 = g.op(OP.ADD, res_1, l1_b)
 
     # ReLU 1
-    var x2 = ReLU(g, x1)
+    var x2 = F.relu(g, x1)
 
     # Linear 2
     var l2_w = g.param(TensorShape(32, 32), init=Param(linear2_weights.copy()))
@@ -43,7 +44,7 @@ def create_simple_nn(
     var x3 = g.op(OP.ADD, res_2, l2_b)
 
     # ReLU 2
-    var x4 = ReLU(g, x3)
+    var x4 = F.relu(g, x3)
 
     # Linear 3
     var l3_w = g.param(TensorShape(32, 1), init=Param(linear3_weights.copy()))
@@ -52,7 +53,7 @@ def create_simple_nn(
     var y_pred = g.op(OP.ADD, res_3, l3_b)
     g.out(y_pred)
 
-    var loss = MSELoss(g, y_pred, y_true)
+    var loss = MSELoss()(g, y_pred, y_true)
     g.loss(loss)
 
     return g^

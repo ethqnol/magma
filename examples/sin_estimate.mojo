@@ -3,9 +3,26 @@ from std.random import rand
 from std.time import monotonic as now
 
 import magma.nn as nn
+import magma.nn.functional as F
 from magma import Graph, OP, Symbol, Tensor, TensorShape, dtype
-from magma.nn import optim
+from magma.nn import Module, optim
 from magma.utils.tensorutils import fill
+
+
+struct SimpleNN(Copyable, Module, Movable):
+    var fc1: nn.Linear
+    var fc2: nn.Linear
+    var fc3: nn.Linear
+
+    def __init__(out self, n_inputs: Int, n_outputs: Int):
+        self.fc1 = nn.Linear(n_inputs, 32)
+        self.fc2 = nn.Linear(32, 32)
+        self.fc3 = nn.Linear(32, n_outputs)
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        var h = F.relu(g, self.fc1(g, x))
+        h = F.relu(g, self.fc2(g, h))
+        return self.fc3(g, h)
 
 
 def create_simple_nn(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
@@ -14,14 +31,11 @@ def create_simple_nn(batch_size: Int, n_inputs: Int, n_outputs: Int) -> Graph:
     var x = g.input(TensorShape(batch_size, n_inputs))
     var y_true = g.input(TensorShape(batch_size, n_outputs))
 
-    var x1 = nn.Linear(g, x, n_outputs=32)
-    var x2 = nn.ReLU(g, x1)
-    var x3 = nn.Linear(g, x2, n_outputs=32)
-    var x4 = nn.ReLU(g, x3)
-    var y_pred = nn.Linear(g, x4, n_outputs=n_outputs)
+    var net = SimpleNN(n_inputs, n_outputs)
+    var y_pred = net(g, x)
     g.out(y_pred)
 
-    var loss = nn.MSELoss(g, y_pred, y_true)
+    var loss = F.mse_loss(g, y_pred, y_true)
     g.loss(loss)
 
     g.compile()

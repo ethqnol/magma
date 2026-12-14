@@ -4,13 +4,12 @@ from std.utils.numerics import max_finite
 
 from magma import Graph, OP, Symbol, Tensor, TensorShape
 from magma.autograd.params import Param
+import magma.nn.functional as F
 from magma.nn import (
-    GELU,
     LayerNorm,
     MSELoss,
     Model,
     RMSNorm,
-    SiLU,
     SwiGLU,
     optim,
 )
@@ -64,9 +63,9 @@ def check_activation_torch_parity[
         var x = g.param(shape, init=Param(init_v), dtype=dt)
         var y: Symbol
         if kind == "silu":
-            y = SiLU(g, x)
+            y = F.silu(g, x)
         else:
-            y = GELU(g, x, approximate=approx)
+            y = F.gelu(g, x, approximate=approx)
         g.out(y)
         return g^
 
@@ -343,7 +342,7 @@ def test_pre_norm_swiglu_block_adam_torch_parity() raises:
             TensorShape(H, D), init=Param(materialize[w_down_init]())
         )
 
-        var gate = SiLU(g, g.op(OP.DOT, xn, w_gate))
+        var gate = F.silu(g, g.op(OP.DOT, xn, w_gate))
         var up = g.op(OP.DOT, xn, w_up)
         var ff = g.op(OP.DOT, g.op(OP.MUL, gate, up), w_down)
 
@@ -358,7 +357,7 @@ def test_pre_norm_swiglu_block_adam_torch_parity() raises:
             weight_decay=False,
         )
         var y = g.op(OP.LAYERNORM, g.op(OP.ADD, x, ff), ln_w, ln_b)
-        var loss = MSELoss(g, y, tgt)
+        var loss = MSELoss()(g, y, tgt)
         g.out(y)
         g.loss(loss)
         return g^
@@ -465,7 +464,8 @@ def test_pre_norm_swiglu_block_adam_torch_parity() raises:
     def create_swiglu_helper() -> Graph:
         var sg = Graph()
         var sx = sg.input(TensorShape(2, 3, D))
-        _ = SwiGLU(sg, sx, H)
+        var swiglu = SwiGLU(H)
+        _ = swiglu(sg, sx)
         return sg^
 
     comptime _sg = create_swiglu_helper()

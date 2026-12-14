@@ -124,7 +124,7 @@ def test_cross_entropy_idx_2d_3d_torch_parity() raises:
         var logits = g.param(
             TensorShape(3, 5), init=Param(materialize[init_2d]())
         )
-        var loss = CrossEntropyLoss(g, logits, tgt)
+        var loss = CrossEntropyLoss()(g, logits, tgt)
         g.out(loss)
         g.loss(loss)
         return g^
@@ -170,7 +170,7 @@ def test_cross_entropy_idx_2d_3d_torch_parity() raises:
         var logits = g.param(
             TensorShape(2, 3, 4), init=Param(init_w), dtype=DType.float64
         )
-        var loss = CrossEntropyLoss(g, logits, tgt)
+        var loss = CrossEntropyLoss()(g, logits, tgt)
         g.out(loss)
         g.loss(loss)
         return g^
@@ -229,7 +229,7 @@ def test_end_to_end_embedding_linear_ce_adam_torch_parity() raises:
         )
         var x = g.op(OP.EMBEDDING, emb_w, tokens)
         var logits = g.op(OP.ADD, g.op(OP.DOT, x, lin_w), lin_b)
-        var loss = CrossEntropyLoss(g, logits, targets)
+        var loss = CrossEntropyLoss()(g, logits, targets)
         g.out(logits)
         g.loss(loss)
         return g^

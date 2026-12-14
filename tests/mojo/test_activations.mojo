@@ -2,17 +2,8 @@ from std.testing import TestSuite, assert_equal
 
 from magma import dtype
 from magma.autograd import Graph, Symbol
-from magma.nn import (
-    LeakyReLU,
-    LogSoftmax,
-    Model,
-    ReLU,
-    Sigmoid,
-    Softmax,
-    Tanh,
-    Tensor,
-    TensorShape,
-)
+import magma.nn.functional as F
+from magma.nn import Model, Tensor, TensorShape
 from magma.utils.tensorutils import fill
 
 from tests import assert_tensors_equal
@@ -112,13 +103,13 @@ def test_SOFTMAX() raises:
     var expected = Tensor[dtype](shape)
 
     fill(expected, 0.5)
-    check_graph[shape, Softmax, nodes, 0](input, expected)
+    check_graph[shape, F.softmax, nodes, 0](input, expected)
 
     fill(expected, 1.0 / 3.0)
-    check_graph[shape, Softmax, nodes, 1](input, expected)
+    check_graph[shape, F.softmax, nodes, 1](input, expected)
 
     fill(expected, 0.5)
-    check_graph[shape, Softmax, nodes, 2](input, expected)
+    check_graph[shape, F.softmax, nodes, 2](input, expected)
 
 
 def test_LOGSOFTMAX() raises:
@@ -131,13 +122,13 @@ def test_LOGSOFTMAX() raises:
     var expected = Tensor[dtype](shape)
 
     fill(expected, -0.69314718)
-    check_graph[shape, LogSoftmax, nodes, 0](input, expected)
+    check_graph[shape, F.log_softmax, nodes, 0](input, expected)
 
     fill(expected, -1.09861231)
-    check_graph[shape, LogSoftmax, nodes, 1](input, expected)
+    check_graph[shape, F.log_softmax, nodes, 1](input, expected)
 
     fill(expected, -0.69314718)
-    check_graph[shape, LogSoftmax, nodes, 2](input, expected)
+    check_graph[shape, F.log_softmax, nodes, 2](input, expected)
 
 
 def test_RELU() raises:
@@ -154,7 +145,7 @@ def test_RELU() raises:
     for i in range(6):
         expected[i] = Scalar[dtype](3 if i < 3 else 0)
 
-    check_graph[shape, ReLU, nodes](input, expected)
+    check_graph[shape, F.relu, nodes](input, expected)
 
 
 def test_LEAKYRELU() raises:
@@ -174,7 +165,7 @@ def test_LEAKYRELU() raises:
         var v = Scalar[dtype](i - 3)
         expected[i] = v if i - 3 > 0 else Scalar[dtype](negative_slope) * v
 
-    check_graph[shape, LeakyReLU, nodes, negative_slope](input, expected)
+    check_graph[shape, F.leaky_relu, nodes, negative_slope](input, expected)
 
 
 def test_SIGMOID() raises:
@@ -187,7 +178,7 @@ def test_SIGMOID() raises:
     var expected = Tensor[dtype](shape)
 
     fill(expected, 0.5)
-    check_graph[shape, Sigmoid, nodes](input, expected)
+    check_graph[shape, F.sigmoid, nodes](input, expected)
 
 
 def test_TANH() raises:
@@ -200,7 +191,7 @@ def test_TANH() raises:
     var expected = Tensor[dtype](shape)
 
     fill(expected, 0.0)
-    check_graph[shape, Tanh, nodes](input, expected)
+    check_graph[shape, F.tanh, nodes](input, expected)
 
 
 def main() raises:

@@ -1,17 +1,20 @@
 from magma import Graph, Symbol
 
+from .. import functional as F
+from ..module import Module
 
-def Dropout(mut g: Graph, inputs: Symbol, p: Float64 = 0.5) -> Symbol:
-    """Apply inverted dropout with drop probability `p` during training.
+
+struct Dropout(Copyable, Module, Movable):
+    """Inverted dropout module with drop probability `p` during training.
 
     During evaluation (`model.eval()`), acts as the identity function.
-
-    Args:
-        g: Computation graph to append the dropout node to.
-        inputs: Input floating-point tensor symbol.
-        p: Probability of zeroing each element in `[0.0, 1.0]`.
-
-    Returns:
-        Output symbol with the same shape and dtype as `inputs`.
     """
-    return g.dropout(inputs, p=p)
+
+    var p: Float64
+
+    def __init__(out self, p: Float64 = 0.5):
+        """Construct a Dropout module."""
+        self.p = p
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.dropout(g, x, p=self.p)
