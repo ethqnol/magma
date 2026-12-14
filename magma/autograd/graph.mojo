@@ -1,3 +1,4 @@
+from std.os import abort
 from std.python import Python
 
 from magma import Tensor, TensorShape, dtype, seed
