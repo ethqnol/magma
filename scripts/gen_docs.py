@@ -16,6 +16,45 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_DIR = REPO_ROOT / "docs" / "docs" / "api"
 
+PACKAGE_ORDER: dict[str, tuple[int, str, bool, str]] = {
+    "magma": (
+        1,
+        "magma",
+        False,
+        "Top-level Magma package exports, default `dtype`, and SIMD helpers.",
+    ),
+    "magma.nn": (
+        1,
+        "nn",
+        False,
+        "Neural network `Module` API, layers, `functional`, optimizers, schedulers, `Model`, and `Tensor`.",
+    ),
+    "magma.nn.layers": (
+        1,
+        "layers",
+        False,
+        "Built-in `Module` layers: `Linear`, `Conv2d`, `MaxPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `SwiGLU`, `Dropout`, `RoPE`, `MultiHeadAttention`.",
+    ),
+    "magma.autograd": (
+        2,
+        "autograd",
+        True,
+        "Compile-time `Graph` builder, `Symbol`, `Param`, `Node`, and operator attributes.",
+    ),
+    "magma.autograd.ops": (
+        99,
+        "ops (Internals)",
+        True,
+        "Low-level forward and backward SIMD operator kernels dispatched by `Model[graph]`.",
+    ),
+    "magma.utils": (
+        3,
+        "utils",
+        True,
+        "`Collection` storage, `DataLoader`, datasets, tensor utilities, and optional ONNX / NumPy interop.",
+    ),
+}
+
 SKIP_DUNDERS = {
     "__copyinit__",
     "__moveinit__",
@@ -85,9 +124,74 @@ def escape_table_cell(text: str) -> str:
     return escape_mdx_text(single)
 
 
+def clean_type_str(typ: str) -> str:
+    """Clean Mojo compiler type artifacts like `IndexList[Int(2)]`."""
+    if not typ:
+        return ""
+    s = re.sub(r"IndexList\[Int\((\d+)\)\]", r"IndexList[\1]", typ)
+    return s
+
+
+def _split_top_level(text: str) -> list[str]:
+    """Split a comma-separated parameter/arg list respecting nested brackets."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch in "([<":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]>":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                parts.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
 def clean_signature(sig: str) -> str:
-    """Normalize whitespace in a Mojo signature string."""
-    return sig.strip()
+    """Clean float/type artifacts and pretty-wrap long Mojo signatures."""
+    s = clean_type_str(sig.strip())
+    # Clean IEEE-754 float literal noise inside signatures (e.g. 0.90000000000000002).
+    def _fix_float(m: re.Match[str]) -> str:
+        raw = m.group(0)
+        if len(raw) >= 12:
+            try:
+                return repr(float(raw))
+            except ValueError:
+                return raw
+        return raw
+
+    s = re.sub(r"\b\d+\.\d{6,}(?:e[+-]?\d+)?\b", _fix_float, s)
+    if len(s) <= 74:
+        return s
+
+    # Pretty-wrap `def name[...](...) -> Ret` when long.
+    m = re.match(r"^(def\s+[^\(\[]+)(\[.*\])?\((.*)\)(.*)$", s)
+    if not m:
+        return s
+    prefix, params_blk, args_inner, suffix = m.groups()
+    out = prefix
+    if params_blk:
+        p_items = _split_top_level(params_blk[1:-1])
+        if len(params_blk) > 40 and len(p_items) > 1:
+            out += "[\n" + "".join(f"    {p},\n" for p in p_items) + "]"
+        else:
+            out += params_blk
+    a_items = _split_top_level(args_inner)
+    if len(a_items) > 1:
+        out += "(\n" + "".join(f"    {a},\n" for a in a_items) + ")" + suffix
+    else:
+        out += f"({args_inner}){suffix}"
+    return out
 
 
 def render_doc_body(summary: str, description: str) -> list[str]:
@@ -104,6 +208,19 @@ def render_doc_body(summary: str, description: str) -> list[str]:
     return lines
 
 
+def format_default(val: Any) -> str:
+    """Format default values cleanly (collapsing IEEE-754 float noise)."""
+    if val in (None, ""):
+        return "—"
+    s = str(val).strip()
+    if re.fullmatch(r"-?\d+\.\d+(e[+-]?\d+)?", s):
+        try:
+            s = repr(float(s))
+        except ValueError:
+            pass
+    return f"`{s}`"
+
+
 def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool = False) -> list[str]:
     """Render a Parameters or Arguments Markdown table."""
     filtered = [
@@ -113,30 +230,33 @@ def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool
     if not filtered:
         return []
 
+    has_defaults = any(item.get("default") not in (None, "") for item in filtered)
+    has_descs = any((item.get("description") or "").strip() for item in filtered)
+
     lines: list[str] = [f"**{heading}**", ""]
-    if is_args:
-        lines.append("| Name | Type | Default | Description |")
-        lines.append("| :--- | :--- | :--- | :--- |")
-        for item in filtered:
-            name = f"`{item.get('name', '')}`"
-            conv = item.get("convention", "")
-            typ = item.get("type", "")
-            type_str = f"`{conv} {typ}`" if conv and conv not in ("imm", "read") and typ else (f"`{typ}`" if typ else "—")
-            default = item.get("default")
-            default_str = f"`{default}`" if default not in (None, "") else "—"
-            desc = escape_table_cell(item.get("description", ""))
-            lines.append(f"| {name} | {type_str} | {default_str} | {desc} |")
-    else:
-        lines.append("| Name | Type | Default | Description |")
-        lines.append("| :--- | :--- | :--- | :--- |")
-        for item in filtered:
-            name = f"`{item.get('name', '')}`"
-            typ = item.get("type", "")
-            type_str = f"`{typ}`" if typ else "—"
-            default = item.get("default")
-            default_str = f"`{default}`" if default not in (None, "") else "—"
-            desc = escape_table_cell(item.get("description", ""))
-            lines.append(f"| {name} | {type_str} | {default_str} | {desc} |")
+    cols = ["Name", "Type"]
+    if has_defaults:
+        cols.append("Default")
+    if has_descs:
+        cols.append("Description")
+    lines.append("| " + " | ".join(cols) + " |")
+    lines.append("| " + " | ".join(":---" for _ in cols) + " |")
+
+    for item in filtered:
+        name = f"`{item.get('name', '')}`"
+        conv = item.get("convention", "") if is_args else ""
+        typ = clean_type_str(item.get("type", ""))
+        type_str = (
+            f"`{conv} {typ}`"
+            if conv and conv not in ("imm", "read") and typ
+            else (f"`{typ}`" if typ else "—")
+        )
+        row = [name, type_str]
+        if has_defaults:
+            row.append(format_default(item.get("default")))
+        if has_descs:
+            row.append(escape_table_cell(item.get("description", "")))
+        lines.append("| " + " | ".join(row) + " |")
     lines.append("")
     return lines
 
@@ -153,7 +273,9 @@ def render_function(func: dict[str, Any], heading_level: int = 3) -> list[str]:
 
     for ov_idx, ov in enumerate(overloads):
         if len(overloads) > 1:
-            lines.append(f"*Overload {ov_idx + 1}*")
+            lines.append(
+                f'<span className="api-badge api-badge--overload">Overload {ov_idx + 1}</span>'
+            )
             lines.append("")
 
         sig = clean_signature(ov.get("signature", ""))
@@ -166,7 +288,7 @@ def render_function(func: dict[str, Any], heading_level: int = 3) -> list[str]:
 
         ret = ov.get("returns")
         if isinstance(ret, dict) and (ret.get("type") or ret.get("doc")):
-            ret_type = ret.get("type", "")
+            ret_type = clean_type_str(ret.get("type", ""))
             ret_doc = escape_mdx_text((ret.get("doc") or "").strip())
             if ret_type and ret_doc:
                 lines.append(f"**Returns:** `{ret_type}` — {ret_doc}")
@@ -187,7 +309,14 @@ def render_function(func: dict[str, Any], heading_level: int = 3) -> list[str]:
 def render_struct_or_trait(item: dict[str, Any], kind_label: str) -> list[str]:
     """Render a struct or trait section."""
     name = item.get("name", "")
-    lines: list[str] = [f"## `{kind_label} {name}`", ""]
+    lines: list[str] = [
+        "---",
+        "",
+        f"## {name}",
+        "",
+        f'<span className="api-badge api-badge--{kind_label}">{kind_label}</span>',
+        "",
+    ]
 
     sig = clean_signature(item.get("signature", ""))
     if sig:
@@ -198,15 +327,30 @@ def render_struct_or_trait(item: dict[str, Any], kind_label: str) -> list[str]:
 
     fields = [f for f in item.get("fields", []) if is_public_name(f.get("name", ""))]
     if fields:
-        lines.append("**Fields**")
+        has_fdesc = any(
+            (f.get("summary") or f.get("description") or "").strip() for f in fields
+        )
+        lines.append("### Fields")
         lines.append("")
-        lines.append("| Name | Type | Description |")
-        lines.append("| :--- | :--- | :--- |")
-        for field in fields:
-            fname = f"`{field.get('name', '')}`"
-            ftype = f"`{field.get('type', '')}`" if field.get("type") else "—"
-            fdesc = escape_table_cell(field.get("summary") or field.get("description") or "")
-            lines.append(f"| {fname} | {ftype} | {fdesc} |")
+        if has_fdesc:
+            lines.append("| Name | Type | Description |")
+            lines.append("| :--- | :--- | :--- |")
+            for field in fields:
+                fname = f"`{field.get('name', '')}`"
+                ftype = clean_type_str(field.get("type", ""))
+                ftype_str = f"`{ftype}`" if ftype else "—"
+                fdesc = escape_table_cell(
+                    field.get("summary") or field.get("description") or ""
+                )
+                lines.append(f"| {fname} | {ftype_str} | {fdesc} |")
+        else:
+            lines.append("| Name | Type |")
+            lines.append("| :--- | :--- |")
+            for field in fields:
+                fname = f"`{field.get('name', '')}`"
+                ftype = clean_type_str(field.get("type", ""))
+                ftype_str = f"`{ftype}`" if ftype else "—"
+                lines.append(f"| {fname} | {ftype_str} |")
         lines.append("")
 
     aliases = [a for a in item.get("aliases", []) if is_public_name(a.get("name", ""))]
@@ -304,10 +448,14 @@ def generate_package(
     qual_name = f"{qual_prefix}.{pkg_name}" if qual_prefix else pkg_name
 
     # Write _category_.json pointing to index.md in this folder.
+    pkg_pos, pkg_label, pkg_collapsed, pkg_fallback_summary = PACKAGE_ORDER.get(
+        qual_name, (position, pkg_name, True, "")
+    )
     rel_doc_id = "/".join(out_dir.relative_to(docs_root).parts + ("index",))
     cat_meta = {
-        "label": pkg_name,
-        "position": position,
+        "label": pkg_label,
+        "position": pkg_pos,
+        "collapsed": pkg_collapsed,
         "link": {"type": "doc", "id": rel_doc_id},
     }
     (out_dir / "_category_.json").write_text(
@@ -324,13 +472,14 @@ def generate_package(
     index_lines: list[str] = [
         "---",
         f'title: "{qual_name}"',
-        f'sidebar_label: "{pkg_name}"',
+        f'sidebar_label: "{pkg_label}"',
         "---",
         "",
         f"# `{qual_name}`",
         "",
     ]
-    index_lines.extend(render_doc_body(pkg.get("summary", ""), pkg.get("description", "")))
+    pkg_summary = (pkg.get("summary") or "").strip() or pkg_fallback_summary
+    index_lines.extend(render_doc_body(pkg_summary, pkg.get("description", "")))
     if init_mod:
         index_lines.extend(
             render_doc_body(init_mod.get("summary", ""), init_mod.get("description", ""))
@@ -339,11 +488,20 @@ def generate_package(
     if subpackages:
         index_lines.append("## Subpackages")
         index_lines.append("")
-        for sub in sorted(subpackages, key=lambda p: p.get("name", "")):
+        sorted_subs = sorted(
+            subpackages,
+            key=lambda p: (
+                PACKAGE_ORDER.get(f"{qual_name}.{p.get('name', '')}", (50, "", True, ""))[0],
+                p.get("name", ""),
+            ),
+        )
+        for sub in sorted_subs:
             sname = sub.get("name", "")
-            ssum = escape_mdx_text((sub.get("summary") or "").strip())
+            sub_qual = f"{qual_name}.{sname}"
+            fallback = PACKAGE_ORDER.get(sub_qual, (50, sname, True, ""))[3]
+            ssum = escape_mdx_text((sub.get("summary") or "").strip() or fallback)
             suffix = f" — {ssum}" if ssum else ""
-            index_lines.append(f"- [`{qual_name}.{sname}`](./{sname}/index.md){suffix}")
+            index_lines.append(f"- [`{sub_qual}`](./{sname}/index.md){suffix}")
         index_lines.append("")
 
     if regular_mods:
@@ -442,7 +600,7 @@ def main() -> None:
     # Root API category metadata.
     api_cat = {
         "label": "API Reference",
-        "position": 3,
+        "position": 4,
         "link": {"type": "doc", "id": "api/magma/index"},
     }
     (out_dir / "_category_.json").write_text(

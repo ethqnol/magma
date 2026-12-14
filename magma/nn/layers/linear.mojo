@@ -8,17 +8,30 @@ from ..module import Module
 
 
 struct Linear(Copyable, Module, Movable):
-    """Fully connected linear projection module: $y = x W + b$.
+    """Fully connected linear projection module over the trailing dimension.
 
-    Supports arbitrary leading batch dimensions `(*, in_features)`, inherits
-    `x.dtype`, and caches its parameter symbols so repeated calls share weights.
+    Applies an affine transformation to any tensor of shape $(*, d_{\\text{in}})$:
+
+    $$
+    y = x W + b, \\qquad W \\in \\mathbb{R}^{d_{\\text{in}} \\times d_{\\text{out}}}, \\quad b \\in \\mathbb{R}^{d_{\\text{out}}}
+    $$
+
+    Weights and biases are initialized from $\\mathcal{U}(-k, k)$ where
+    $k = 1 / \\sqrt{d_{\\text{in}}}$. When `bias=True`, `bias_sym` is marked
+    `weight_decay=False`. Repeated calls to the same instance reuse `weight`
+    and `bias_sym` (enabling weight sharing).
     """
 
     var in_features: Optional[Int]
+    """Expected input feature width `d_in` (`None` infers on first call)."""
     var out_features: Int
+    """Output feature width `d_out`."""
     var bias: Bool
+    """Whether to include a learnable additive bias vector."""
     var weight: Optional[Symbol]
+    """Cached weight parameter symbol of shape `(d_in, d_out)`."""
     var bias_sym: Optional[Symbol]
+    """Cached bias parameter symbol of shape `(d_out,)` when `bias=True`."""
 
     def __init__(
         out self,
@@ -26,7 +39,13 @@ struct Linear(Copyable, Module, Movable):
         out_features: Int,
         bias: Bool = True,
     ):
-        """Construct a Linear module with explicit input and output widths."""
+        """Construct a Linear module with explicit input and output widths.
+
+        Args:
+            in_features: Size of each input sample (`d_in`).
+            out_features: Size of each output sample (`d_out`).
+            bias: If `False`, omits the additive bias parameter.
+        """
         self.in_features = in_features
         self.out_features = out_features
         self.bias = bias
@@ -38,7 +57,12 @@ struct Linear(Copyable, Module, Movable):
         out_features: Int,
         bias: Bool = True,
     ):
-        """Construct a Linear module inferring `in_features` on first call."""
+        """Construct a Linear module inferring `in_features` on first call.
+
+        Args:
+            out_features: Size of each output sample (`d_out`).
+            bias: If `False`, omits the additive bias parameter.
+        """
         self.in_features = None
         self.out_features = out_features
         self.bias = bias

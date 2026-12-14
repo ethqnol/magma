@@ -12,11 +12,16 @@ title: Introduction
 
 - **Static Compile-Time Graphs**: Define models with `Graph` and unroll forward/backward execution at compile time in `Model[graph]`.
 - **Zero-Allocation In-Place Autograd**: Gradients accumulate directly into pre-allocated `Collection` buffers with $O(1)$ symbol lookup.
-- **Modern Neural Network Blocks**: `Linear` (optional bias), `Conv2d`, `MaxPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `GELU`, `SiLU`, `SwiGLU`, `Dropout`, `MSELoss`, and 2D/3D integer-target `CrossEntropyLoss`.
+- **Modern Neural Network Blocks**: `Module` trait + `magma.nn.functional` (`F`), `Linear`, `Conv2d`, `MaxPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `GELU`, `SiLU`, `SwiGLU`, `Dropout`, `RoPE`, causal GQA `MultiHeadAttention`, `MSELoss`, and 2D/3D integer-target `CrossEntropyLoss`.
 - **Optimizers & Schedulers**: `Adam`, `AdamW` (decoupled weight decay honoring `Symbol.weight_decay`), `SGD` (momentum, dampening, Nesterov), `clip_grad_norm`, `LinearLR`, `CosineAnnealingLR`, and `WarmupCosineLR`.
 - **PyTorch / NumPy Parity**: Verified across pure-Mojo unit tests and automated PyTorch numerical parity suites.
 
 ## Explore
 
 - [Getting Started](./getting-started.md) — Install with Pixi and train your first Magma model.
+- [Architecture & Static Graphs](./guides/architecture.md) — How compile-time `Graph` and `Model[graph]` work.
+- [Building Models with `Module`](./guides/modules.md) — Composable modules, weight sharing, and `train()`/`eval()`.
+- [Multi-DType & Mixed Precision](./guides/multi-dtype.md) — `bfloat16`/`float16`/`float64`, `g.cast`, and integer tensors.
+- [Optimizers, Clipping & Schedulers](./guides/training.md) — `AdamW`, `SGD`, `clip_grad_norm`, and LR schedules.
+- [Pure-Mojo Transformer Tutorial](./guides/transformer.md) — End-to-end Pre-Norm `RMSNorm` + `RoPE` + GQA + `SwiGLU` LM.
 - [API Reference](./api/magma/index.md) — Auto-generated directly from Mojo source docstrings via `mojo doc`.

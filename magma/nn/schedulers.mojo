@@ -21,14 +21,27 @@ trait LRScheduler:
 
 
 struct LinearLR(Copyable, LRScheduler, Movable):
-    """Linearly interpolate LR between start and end factors."""
+    """Linearly interpolate LR between start and end factors.
+
+    For step $t \\in [0, T]$:
+
+    $$
+    \\eta_t = \\eta_0 \\cdot \\left(f_{\\text{start}} + (f_{\\text{end}} - f_{\\text{start}}) \\frac{\\min(t, T)}{T}\\right)
+    $$
+    """
 
     var base_lr: Float64
+    """Base learning rate `eta_0`."""
     var start_factor: Float64
+    """Multiplicative factor at step `0` (`f_start`)."""
     var end_factor: Float64
+    """Multiplicative factor at and after `total_iters` (`f_end`)."""
     var total_iters: Int
+    """Number of steps over which interpolation occurs (`T`)."""
     var last_step: Int
+    """Most recent step index."""
     var last_lr: Float64
+    """Most recently computed learning rate."""
 
     def __init__(
         out self,
@@ -83,13 +96,23 @@ struct LinearLR(Copyable, LRScheduler, Movable):
 
 
 struct CosineAnnealingLR(Copyable, LRScheduler, Movable):
-    """Cosine annealing learning rate schedule matching PyTorch."""
+    """Cosine annealing learning rate schedule matching PyTorch.
+
+    $$
+    \\eta_t = \\eta_{\\min} + \\frac{1}{2}(\\eta_0 - \\eta_{\\min})\\left(1 + \\cos\\!\\left(\\pi \\frac{t}{T_{\\max}}\\right)\\right)
+    $$
+    """
 
     var base_lr: Float64
+    """Initial / peak learning rate `eta_0`."""
     var t_max: Int
+    """Half-period length in steps (`T_max`)."""
     var eta_min: Float64
+    """Minimum learning rate floor (`eta_min`)."""
     var last_step: Int
+    """Most recent step index."""
     var last_lr: Float64
+    """Most recently computed learning rate."""
 
     def __init__(
         out self,
@@ -137,14 +160,29 @@ struct CosineAnnealingLR(Copyable, LRScheduler, Movable):
 
 
 struct WarmupCosineLR(Copyable, LRScheduler, Movable):
-    """Linear warmup followed by cosine decay clamped at `min_lr`."""
+    """Linear warmup followed by cosine decay clamped at `min_lr`.
+
+    $$
+    \\eta_t = \\begin{cases}
+    \\eta_0 \\cdot \\dfrac{t}{T_w} & 0 \\le t < T_w \\\\[6pt]
+    \\eta_{\\min} + \\dfrac{1}{2}(\\eta_0 - \\eta_{\\min})\\left(1 + \\cos\\!\\left(\\pi \\dfrac{t - T_w}{T - T_w}\\right)\\right) & T_w \\le t < T \\\\[6pt]
+    \\eta_{\\min} & t \\ge T
+    \\end{cases}
+    $$
+    """
 
     var base_lr: Float64
+    """Peak learning rate reached at `warmup_steps` (`eta_0`)."""
     var warmup_steps: Int
+    """Number of linear warmup steps (`T_w`)."""
     var total_steps: Int
+    """Total schedule length in steps (`T`)."""
     var min_lr: Float64
+    """Final learning rate floor clamped for `t >= total_steps` (`eta_min`)."""
     var last_step: Int
+    """Most recent step index."""
     var last_lr: Float64
+    """Most recently computed learning rate."""
 
     def __init__(
         out self,

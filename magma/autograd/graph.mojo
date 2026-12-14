@@ -16,6 +16,13 @@ from .symbol import Symbol
 
 
 struct Graph(Copyable, Movable):
+    """Compile-time static computation graph builder.
+
+    Build a `Graph` inside a `comptime` function using `input`, `param`,
+    `Module` layers, and `magma.nn.functional` ops, then pass it to
+    `Model[graph]()` to unroll execution and pre-allocate all buffers.
+    """
+
     var inputs: List[Symbol]
     var params: ParamDict
     var nodes: List[Node]
@@ -80,6 +87,16 @@ struct Graph(Copyable, Movable):
         trainable: Bool = False,
         dtype: Optional[DType] = None,
     ) -> Symbol:
+        """Declare a graph input placeholder symbol.
+
+        Args:
+            shape: Static tensor shape of the input.
+            trainable: Whether gradients should be accumulated into this input.
+            dtype: Optional element dtype (defaults to `self.default_dtype`).
+
+        Returns:
+            Input `Symbol` registered in `self.inputs`.
+        """
         return self.create_symbol(
             shape,
             trainable=trainable,
@@ -96,6 +113,18 @@ struct Graph(Copyable, Movable):
         weight_decay: Bool = True,
         dtype: Optional[DType] = None,
     ) -> Symbol:
+        """Declare a graph parameter symbol with an initializer specification.
+
+        Args:
+            shape: Static tensor shape of the parameter.
+            init: Initializer (`Param`) populated when `Model[graph]` allocates.
+            trainable: Whether the parameter receives gradients and updates.
+            weight_decay: Whether `AdamW`/`SGD` apply weight decay to it.
+            dtype: Optional element dtype (defaults to `self.default_dtype`).
+
+        Returns:
+            Parameter `Symbol` registered in `self.params`.
+        """
         return self.create_symbol(
             shape, init^, trainable, weight_decay=weight_decay, dt=dtype
         )

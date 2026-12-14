@@ -125,16 +125,41 @@ struct Adam[
     g: Graph,
     trainable_parameters: List[Symbol] = get_trainable_parameters(g),
 ](Copyable, Movable, Optimizer):
+    """Adaptive Moment Estimation (Adam) optimizer with hoisted bias correction.
+
+    At step $t = 1, 2, \\dots$, updates each trainable parameter $\\theta$ with
+    gradient $g_t$ in `accum_dtype`:
+
+    $$
+    m_t = \\beta_1 m_{t-1} + (1 - \\beta_1) g_t, \\qquad
+    v_t = \\beta_2 v_{t-1} + (1 - \\beta_2) g_t^2
+    $$
+
+    $$
+    \\hat{m}_t = \\frac{m_t}{1 - \\beta_1^t}, \\qquad
+    \\hat{v}_t = \\frac{v_t}{1 - \\beta_2^t}, \\qquad
+    \\theta_t = \\theta_{t-1} - \\gamma \\frac{\\hat{m}_t}{\\sqrt{\\hat{v}_t} + \\epsilon}
+    $$
+    """
+
     var parameters: MutPointer[Parameters, Self.origin]
+    """Pointer to the model's `Parameters` (tensors and gradients)."""
 
     var lr_f64: Float64
+    """Current learning rate `gamma` in `Float64` precision."""
     var beta1_f64: Float64
+    """Exponential decay rate for the first moment estimate (`beta1`)."""
     var beta2_f64: Float64
+    """Exponential decay rate for the second moment estimate (`beta2`)."""
     var epsilon_f64: Float64
+    """Term added to denominator for numerical stability (`eps`)."""
     var iter: Int
+    """Number of completed optimization steps (`t`)."""
 
     var rms_grads: Collection
+    """Second-moment buffers (`v_t`) stored in `accum_dtype`."""
     var momentum_grads: Collection
+    """First-moment buffers (`m_t`) stored in `accum_dtype`."""
 
     def __init__(
         out self,
@@ -144,6 +169,15 @@ struct Adam[
         beta2: Float64 = 0.999,
         epsilon: Float64 = 1e-8,
     ):
+        """Construct an Adam optimizer bound to `model.parameters`.
+
+        Args:
+            parameters: Model parameters to optimize.
+            lr: Learning rate `gamma` (default `0.001`).
+            beta1: First moment decay coefficient (default `0.9`).
+            beta2: Second moment decay coefficient (default `0.999`).
+            epsilon: Numerical stability constant (default `1e-8`).
+        """
         self.parameters = Pointer(to=parameters)
 
         self.lr_f64 = lr
@@ -295,19 +329,46 @@ struct AdamW[
     g: Graph,
     trainable_parameters: List[Symbol] = get_trainable_parameters(g),
 ](Copyable, Movable, Optimizer):
-    """AdamW optimizer with decoupled weight decay."""
+    """AdamW optimizer with decoupled weight decay (Loshchilov & Hutter 2019).
+
+    Applies weight decay directly to parameters with `Symbol.weight_decay == True`
+    without contaminating adaptive moments $m_t$ and $v_t$:
+
+    $$
+    \\theta_t \\leftarrow \\theta_{t-1} - \\gamma \\lambda \\theta_{t-1}
+    \\quad (\\text{if } \\texttt{param.weight\\_decay})
+    $$
+
+    $$
+    m_t = \\beta_1 m_{t-1} + (1 - \\beta_1) g_t, \\qquad
+    v_t = \\beta_2 v_{t-1} + (1 - \\beta_2) g_t^2
+    $$
+
+    $$
+    \\theta_t \\leftarrow \\theta_t - \\gamma \\frac{m_t / (1 - \\beta_1^t)}{\\sqrt{v_t / (1 - \\beta_2^t)} + \\epsilon}
+    $$
+    """
 
     var parameters: MutPointer[Parameters, Self.origin]
+    """Pointer to the model's `Parameters` (tensors and gradients)."""
 
     var lr_f64: Float64
+    """Current learning rate `gamma` in `Float64` precision."""
     var beta1_f64: Float64
+    """Exponential decay rate for the first moment estimate (`beta1`)."""
     var beta2_f64: Float64
+    """Exponential decay rate for the second moment estimate (`beta2`)."""
     var epsilon_f64: Float64
+    """Term added to denominator for numerical stability (`eps`)."""
     var weight_decay_f64: Float64
+    """Decoupled weight decay coefficient `lambda` (default `0.01`)."""
     var iter: Int
+    """Number of completed optimization steps (`t`)."""
 
     var rms_grads: Collection
+    """Second-moment buffers (`v_t`) stored in `accum_dtype`."""
     var momentum_grads: Collection
+    """First-moment buffers (`m_t`) stored in `accum_dtype`."""
 
     def __init__(
         out self,
@@ -318,6 +379,16 @@ struct AdamW[
         epsilon: Float64 = 1e-8,
         weight_decay: Float64 = 0.01,
     ):
+        """Construct an AdamW optimizer bound to `model.parameters`.
+
+        Args:
+            parameters: Model parameters to optimize.
+            lr: Learning rate `gamma` (default `0.001`).
+            beta1: First moment decay coefficient (default `0.9`).
+            beta2: Second moment decay coefficient (default `0.999`).
+            epsilon: Numerical stability constant (default `1e-8`).
+            weight_decay: Decoupled weight decay `lambda` (default `0.01`).
+        """
         if lr < 0.0:
             abort("AdamW: learning rate must be non-negative")
         if beta1 < 0.0 or beta1 >= 1.0 or beta2 < 0.0 or beta2 >= 1.0:
@@ -526,18 +597,43 @@ struct SGD[
     g: Graph,
     trainable_parameters: List[Symbol] = get_trainable_parameters(g),
 ](Copyable, Movable, Optimizer):
-    """SGD optimizer with optional momentum, Nesterov, and weight decay."""
+    """SGD optimizer with optional momentum, Nesterov, and weight decay.
+
+    Matches PyTorch `torch.optim.SGD` exact update order at step $t \\ge 1$:
+
+    $$
+    g_t \\leftarrow g_t + \\lambda \\theta_{t-1}
+    \\quad (\\text{if } \\lambda \\ne 0 \\text{ and } \\texttt{param.weight\\_decay})
+    $$
+
+    $$
+    b_t = \\begin{cases} g_1 & t = 1 \\\\ \\mu b_{t-1} + (1 - \\tau) g_t & t > 1 \\end{cases}, \\qquad
+    d_t = \\begin{cases} g_t + \\mu b_t & \\text{Nesterov} \\\\ b_t & \\text{standard} \\end{cases}
+    $$
+
+    $$
+    \\theta_t = \\theta_{t-1} - \\gamma d_t
+    $$
+    """
 
     var parameters: MutPointer[Parameters, Self.origin]
+    """Pointer to the model's `Parameters` (tensors and gradients)."""
 
     var lr_f64: Float64
+    """Current learning rate `gamma` in `Float64` precision."""
     var momentum_f64: Float64
+    """Momentum factor `mu` (`0.0` skips velocity buffer allocation)."""
     var dampening_f64: Float64
+    """Dampening factor `tau` applied to momentum for steps `t > 1`."""
     var weight_decay_f64: Float64
+    """L2 weight decay penalty `lambda`."""
     var nesterov: Bool
+    """Whether to enable Nesterov accelerated momentum."""
     var iter: Int
+    """Number of completed optimization steps (`t`)."""
 
     var velocity: Collection
+    """Momentum velocity buffers (`b_t`) stored in `accum_dtype`."""
 
     def __init__(
         out self,
@@ -548,6 +644,16 @@ struct SGD[
         weight_decay: Float64 = 0.0,
         nesterov: Bool = False,
     ):
+        """Construct an SGD optimizer bound to `model.parameters`.
+
+        Args:
+            parameters: Model parameters to optimize.
+            lr: Learning rate `gamma` (default `0.01`).
+            momentum: Momentum factor `mu` (default `0.0`).
+            dampening: Dampening for momentum `tau` (default `0.0`).
+            weight_decay: L2 weight decay `lambda` (default `0.0`).
+            nesterov: Enables Nesterov momentum (requires `momentum > 0, dampening == 0`).
+        """
         if lr < 0.0:
             abort("SGD: learning rate must be non-negative")
         if momentum < 0.0:

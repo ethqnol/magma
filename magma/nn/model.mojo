@@ -47,6 +47,8 @@ def n_inference_nodes(g: Graph) -> Optional[Int]:
 
 
 struct Parameters(Copyable, Movable):
+    """Pre-allocated tensor and gradient `Collection` buffers for a `Model`."""
+
     var tensors: Collection
     var grads: Collection
 
@@ -60,6 +62,13 @@ struct Model[
     default_dt: DType = dtype,
     n_inference_nodes: Optional[Int] = n_inference_nodes(g),
 ](Copyable, Movable):
+    """Compiled execution and reverse-mode autograd engine for a static `Graph`.
+
+    Unrolls forward and backward node dispatch at compile time, pre-allocates
+    all tensor and gradient buffers once at construction, and tracks
+    `training` mode and stochastic RNG state for layers such as `Dropout`.
+    """
+
     var parameters: Parameters
     var perf_metrics: PerfMetrics
     var training: Bool
@@ -112,6 +121,7 @@ struct Model[
     ](mut self, *t_inputs: *Ts) -> ImmTensorView[
         Self.default_dt, origin_of(self.parameters.tensors)
     ]:
+        """Run the full forward graph including loss and return a loss view."""
         comptime assert Self.g.loss_dtype == Self.default_dt, (
             "Model.forward() DType mismatch: pass Model[g, <loss_dtype>]() or"
             " use forward_as[dt]()"
@@ -139,6 +149,7 @@ struct Model[
     ](mut self, *t_inputs: *Ts) -> ImmTensorView[
         dt, origin_of(self.parameters.tensors)
     ]:
+        """Run the full forward graph and return a loss view typed as `dt`."""
         comptime assert (
             Self.g.loss_dtype == dt
         ), "Model.forward_as[dt]() DType does not match graph loss DType"

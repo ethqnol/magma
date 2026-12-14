@@ -2,6 +2,13 @@ from magma import Tensor, TensorShape
 
 
 struct Symbol(Equatable, TrivialRegisterPassable, Writable):
+    """Typed compile-time tensor handle inside a Magma `Graph`.
+
+    Tracks a unique numeric ID (`name`), element `dtype`, static `shape`,
+    `trainable` flag, and per-parameter `weight_decay` eligibility for
+    optimizers such as `AdamW` and `SGD`.
+    """
+
     var name: UInt32
     var dtype: DType
     var shape: TensorShape
