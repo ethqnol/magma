@@ -15,6 +15,7 @@ from magma import (
 from magma.autograd.ops import (
     CAST,
     CROSS_ENTROPY_IDX,
+    DROPOUT,
     EMBEDDING,
     backward_op,
     forward_op,
@@ -61,9 +62,15 @@ struct Model[
 ](Copyable, Movable):
     var parameters: Parameters
     var perf_metrics: PerfMetrics
+    var training: Bool
+    var _last_forward_training: Bool
+    var rng_state: UInt64
 
-    def __init__(out self, inference_only: Bool = False):
+    def __init__(out self, inference_only: Bool = False, seed: UInt64 = 42):
         self.parameters = Parameters()
+        self.training = True
+        self._last_forward_training = True
+        self.rng_state = seed
 
         comptime if DEBUG == 1:
             self.perf_metrics = PerfMetrics(materialize[Self.g]())
@@ -83,6 +90,22 @@ struct Model[
                 "\n\n[WARNING]: No graph out defined, model.inference()"
                 " unavailable!\n\n"
             )
+
+    def train(mut self, mode: Bool = True):
+        """Set the model to training mode (or eval mode when `mode=False`)."""
+        self.training = mode
+
+    def eval(mut self):
+        """Set the model to evaluation mode."""
+        self.training = False
+
+    def is_training(self) -> Bool:
+        """Return whether the model is currently in training mode."""
+        return self.training
+
+    def set_seed(mut self, seed: UInt64):
+        """Reset the model's stochastic RNG seed (used by Dropout)."""
+        self.rng_state = seed
 
     def forward[
         *Ts: TensorInput
@@ -226,6 +249,7 @@ struct Model[
         return self.parameters.grads.view[dt](sym)
 
     def _execute_nodes[num_nodes: Int](mut self):
+        self._last_forward_training = self.training
         comptime for i in range(num_nodes):
             comptime op = Self.g.nodes[i].operator
             comptime attrs = Self.g.nodes[i].attributes
@@ -296,6 +320,28 @@ struct Model[
                         "OP.CROSS_ENTROPY_IDX requires floating logits and"
                         " integral targets"
                     )
+            elif op == OP.DROPOUT:
+                comptime t1 = Self.g.nodes[i].inputs[0]
+                comptime out = Self.g.nodes[i].outputs[0]
+                comptime mask = Self.g.nodes[i].outputs[1]
+                comptime F = t1.dtype
+                comptime if F.is_floating_point() and out.dtype == F:
+                    # SAFETY: `out`, `mask`, and `t1` are distinct symbols.
+                    DROPOUT.forward[t1.shape, attrs](
+                        self.parameters.tensors.unsafe_disjoint_mut_view[F](
+                            out
+                        ),
+                        self.parameters.tensors.unsafe_disjoint_mut_view[
+                            DType.bool
+                        ](mask),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](t1),
+                        self.training,
+                        self.rng_state,
+                    )
+                else:
+                    comptime assert (
+                        False
+                    ), "OP.DROPOUT requires a floating-point input tensor"
             else:
                 comptime num_operands = len(Self.g.nodes[i].inputs)
                 comptime t1 = Self.g.nodes[i].inputs[0]
@@ -369,17 +415,29 @@ struct Model[
                     Scalar[loss_dt](1.0),
                 )
         else:
-            comptime node_outputs = Self.g.nodes[len(Self.g.nodes) - 1].outputs
-            comptime n_node_outputs = len(node_outputs)
-            comptime assert (
-                upper_grads.__len__() == n_node_outputs
-            ), "Number of upper grads does not match number of node outputs!"
-            comptime for i in range(n_node_outputs):
-                comptime out_sym = node_outputs[i]
+            comptime last_node = Self.g.nodes[len(Self.g.nodes) - 1]
+            comptime if last_node.operator == OP.DROPOUT:
                 comptime assert (
-                    Ts[i].ElementDType == out_sym.dtype
+                    upper_grads.__len__() == 1
+                ), "Expected 1 upper grad for OP.DROPOUT output!"
+                comptime out_sym = last_node.outputs[0]
+                comptime assert (
+                    Ts[0].ElementDType == out_sym.dtype
                 ), "Upper grad DType does not match output symbol DType"
-                self.parameters.grads.copy_in(out_sym, upper_grads[i])
+                self.parameters.grads.copy_in(out_sym, upper_grads[0])
+            else:
+                comptime node_outputs = last_node.outputs
+                comptime n_node_outputs = len(node_outputs)
+                comptime assert upper_grads.__len__() == n_node_outputs, (
+                    "Number of upper grads does not match number of node"
+                    " outputs!"
+                )
+                comptime for i in range(n_node_outputs):
+                    comptime out_sym = node_outputs[i]
+                    comptime assert (
+                        Ts[i].ElementDType == out_sym.dtype
+                    ), "Upper grad DType does not match output symbol DType"
+                    self.parameters.grads.copy_in(out_sym, upper_grads[i])
 
         comptime for i in range(len(Self.g.nodes)):
             comptime reverse_i = len(Self.g.nodes) - i - 1
@@ -421,6 +479,23 @@ struct Model[
                         self.parameters.grads.unsafe_disjoint_mut_view[
                             t1.dtype
                         ](t1),
+                    )
+            elif op == OP.DROPOUT:
+                comptime out = Self.g.nodes[reverse_i].outputs[0]
+                comptime mask = Self.g.nodes[reverse_i].outputs[1]
+                comptime t1 = Self.g.nodes[reverse_i].inputs[0]
+                comptime F = t1.dtype
+                comptime if (
+                    t1.trainable and F.is_floating_point() and out.dtype == F
+                ):
+                    # SAFETY: `out`, `mask`, and `t1` are distinct symbols.
+                    DROPOUT.backward[out.shape, t1.shape, attrs](
+                        self.parameters.grads.unsafe_disjoint_imm_view[F](out),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[
+                            DType.bool
+                        ](mask),
+                        self.parameters.grads.unsafe_disjoint_mut_view[F](t1),
+                        self._last_forward_training,
                     )
             elif op == OP.EMBEDDING:
                 comptime out = Self.g.nodes[reverse_i].outputs[0]
