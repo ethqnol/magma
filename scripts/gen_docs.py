@@ -16,6 +16,45 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_DIR = REPO_ROOT / "docs" / "docs" / "api"
 
+PACKAGE_ORDER: dict[str, tuple[int, str, bool, str]] = {
+    "magma": (
+        1,
+        "magma",
+        False,
+        "Top-level Magma package exports, default `dtype`, and SIMD helpers.",
+    ),
+    "magma.nn": (
+        1,
+        "nn",
+        False,
+        "Neural network `Module` API, layers, `functional`, optimizers, schedulers, `Model`, and `Tensor`.",
+    ),
+    "magma.nn.layers": (
+        1,
+        "layers",
+        False,
+        "Built-in `Module` layers: `Linear`, `Conv2d`, `MaxPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `SwiGLU`, `Dropout`, `RoPE`, `MultiHeadAttention`.",
+    ),
+    "magma.autograd": (
+        2,
+        "autograd",
+        True,
+        "Compile-time `Graph` builder, `Symbol`, `Param`, `Node`, and operator attributes.",
+    ),
+    "magma.autograd.ops": (
+        99,
+        "ops (Internals)",
+        True,
+        "Low-level forward and backward SIMD operator kernels dispatched by `Model[graph]`.",
+    ),
+    "magma.utils": (
+        3,
+        "utils",
+        True,
+        "`Collection` storage, `DataLoader`, datasets, tensor utilities, and optional ONNX / NumPy interop.",
+    ),
+}
+
 SKIP_DUNDERS = {
     "__copyinit__",
     "__moveinit__",
@@ -104,6 +143,19 @@ def render_doc_body(summary: str, description: str) -> list[str]:
     return lines
 
 
+def format_default(val: Any) -> str:
+    """Format default values cleanly (collapsing IEEE-754 float noise)."""
+    if val in (None, ""):
+        return "—"
+    s = str(val).strip()
+    if re.fullmatch(r"-?\d+\.\d+(e[+-]?\d+)?", s):
+        try:
+            s = repr(float(s))
+        except ValueError:
+            pass
+    return f"`{s}`"
+
+
 def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool = False) -> list[str]:
     """Render a Parameters or Arguments Markdown table."""
     filtered = [
@@ -122,8 +174,7 @@ def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool
             conv = item.get("convention", "")
             typ = item.get("type", "")
             type_str = f"`{conv} {typ}`" if conv and conv not in ("imm", "read") and typ else (f"`{typ}`" if typ else "—")
-            default = item.get("default")
-            default_str = f"`{default}`" if default not in (None, "") else "—"
+            default_str = format_default(item.get("default"))
             desc = escape_table_cell(item.get("description", ""))
             lines.append(f"| {name} | {type_str} | {default_str} | {desc} |")
     else:
@@ -133,8 +184,7 @@ def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool
             name = f"`{item.get('name', '')}`"
             typ = item.get("type", "")
             type_str = f"`{typ}`" if typ else "—"
-            default = item.get("default")
-            default_str = f"`{default}`" if default not in (None, "") else "—"
+            default_str = format_default(item.get("default"))
             desc = escape_table_cell(item.get("description", ""))
             lines.append(f"| {name} | {type_str} | {default_str} | {desc} |")
     lines.append("")
@@ -304,10 +354,14 @@ def generate_package(
     qual_name = f"{qual_prefix}.{pkg_name}" if qual_prefix else pkg_name
 
     # Write _category_.json pointing to index.md in this folder.
+    pkg_pos, pkg_label, pkg_collapsed, pkg_fallback_summary = PACKAGE_ORDER.get(
+        qual_name, (position, pkg_name, True, "")
+    )
     rel_doc_id = "/".join(out_dir.relative_to(docs_root).parts + ("index",))
     cat_meta = {
-        "label": pkg_name,
-        "position": position,
+        "label": pkg_label,
+        "position": pkg_pos,
+        "collapsed": pkg_collapsed,
         "link": {"type": "doc", "id": rel_doc_id},
     }
     (out_dir / "_category_.json").write_text(
@@ -324,13 +378,14 @@ def generate_package(
     index_lines: list[str] = [
         "---",
         f'title: "{qual_name}"',
-        f'sidebar_label: "{pkg_name}"',
+        f'sidebar_label: "{pkg_label}"',
         "---",
         "",
         f"# `{qual_name}`",
         "",
     ]
-    index_lines.extend(render_doc_body(pkg.get("summary", ""), pkg.get("description", "")))
+    pkg_summary = (pkg.get("summary") or "").strip() or pkg_fallback_summary
+    index_lines.extend(render_doc_body(pkg_summary, pkg.get("description", "")))
     if init_mod:
         index_lines.extend(
             render_doc_body(init_mod.get("summary", ""), init_mod.get("description", ""))
@@ -339,11 +394,20 @@ def generate_package(
     if subpackages:
         index_lines.append("## Subpackages")
         index_lines.append("")
-        for sub in sorted(subpackages, key=lambda p: p.get("name", "")):
+        sorted_subs = sorted(
+            subpackages,
+            key=lambda p: (
+                PACKAGE_ORDER.get(f"{qual_name}.{p.get('name', '')}", (50, "", True, ""))[0],
+                p.get("name", ""),
+            ),
+        )
+        for sub in sorted_subs:
             sname = sub.get("name", "")
-            ssum = escape_mdx_text((sub.get("summary") or "").strip())
+            sub_qual = f"{qual_name}.{sname}"
+            fallback = PACKAGE_ORDER.get(sub_qual, (50, sname, True, ""))[3]
+            ssum = escape_mdx_text((sub.get("summary") or "").strip() or fallback)
             suffix = f" — {ssum}" if ssum else ""
-            index_lines.append(f"- [`{qual_name}.{sname}`](./{sname}/index.md){suffix}")
+            index_lines.append(f"- [`{sub_qual}`](./{sname}/index.md){suffix}")
         index_lines.append("")
 
     if regular_mods:
@@ -442,7 +506,7 @@ def main() -> None:
     # Root API category metadata.
     api_cat = {
         "label": "API Reference",
-        "position": 3,
+        "position": 4,
         "link": {"type": "doc", "id": "api/magma/index"},
     }
     (out_dir / "_category_.json").write_text(
