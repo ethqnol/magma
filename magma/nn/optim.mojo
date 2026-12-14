@@ -734,7 +734,7 @@ def clip_grad_norm[
     if norm_type <= 0.0:
         abort("clip_grad_norm: norm_type must be positive")
 
-    var total_norm: Float64 = 0.0
+    var total_norm: Float64
 
     if isinf(norm_type):
         var max_val: Float64 = 0.0
@@ -747,7 +747,7 @@ def clip_grad_norm[
                     param
                 ).data()
                 for j in range(n):
-                    var v = abs(Float64(g_data[j]))
+                    var v = abs(Float64(g_data.unsafe_load(j)))
                     if v > max_val or v != v:
                         max_val = v
         total_norm = max_val
@@ -762,7 +762,7 @@ def clip_grad_norm[
                     param
                 ).data()
                 for j in range(n):
-                    var v = Float64(g_data[j])
+                    var v = Float64(g_data.unsafe_load(j))
                     sum_sq += v * v
         total_norm = sqrt(sum_sq)
     else:
@@ -776,7 +776,7 @@ def clip_grad_norm[
                     param
                 ).data()
                 for j in range(n):
-                    var v = abs(Float64(g_data[j]))
+                    var v = abs(Float64(g_data.unsafe_load(j)))
                     sum_p += v**norm_type
         total_norm = sum_p ** (1.0 / norm_type)
 
