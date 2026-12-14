@@ -7,6 +7,7 @@ from .tensor import (
     TensorView,
 )
 from .model import Model
+from .module import Module
 
 from .layers.linear import Linear
 from .layers.conv import Conv2d
