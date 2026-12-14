@@ -29,7 +29,7 @@ const config: Config = {
       'classic',
       {
         docs: {
-          routeBasePath: '/',
+          routeBasePath: '/docs',
           sidebarPath: './sidebars.ts',
           remarkPlugins: [remarkMath],
           rehypePlugins: [rehypeKatex],
@@ -65,12 +65,12 @@ const config: Config = {
           label: 'Docs',
         },
         {
-          to: '/guides/architecture',
+          to: '/docs/guides/architecture',
           label: 'Guides',
           position: 'left',
         },
         {
-          to: '/api/magma',
+          to: '/docs/api/magma',
           label: 'API Reference',
           position: 'left',
         },
@@ -87,9 +87,9 @@ const config: Config = {
         {
           title: 'Documentation',
           items: [
-            {label: 'Introduction', to: '/'},
-            {label: 'Getting Started', to: '/getting-started'},
-            {label: 'API Reference', to: '/api/magma'},
+            {label: 'Introduction', to: '/docs'},
+            {label: 'Getting Started', to: '/docs/getting-started'},
+            {label: 'API Reference', to: '/docs/api/magma'},
           ],
         },
         {
