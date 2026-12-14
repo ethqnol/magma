@@ -1,4 +1,6 @@
-from magma import Graph, OP, Symbol
+from std.math import sqrt
+
+from magma import Graph, OP, Symbol, TensorShape
 from magma.autograd.attributes import Attribute, AttributeVector
 
 
@@ -188,3 +190,86 @@ def cross_entropy(mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
     var targets_lsm = g.op(OP.MUL, y_true, lsm)
     var ret = g.op(OP.SUM, targets_lsm)
     return g.op(OP.MUL, ret, -1.0 / Float64(y_pred.shape[0]))
+
+
+def rope(
+    mut g: Graph,
+    input: Symbol,
+    base: Float64 = 10000.0,
+    offset: Int = 0,
+) -> Symbol:
+    """Apply Rotary Position Embeddings (half-split / Llama convention).
+
+    Args:
+        g: Computation graph to append the operation to.
+        input: Input tensor symbol of shape `(..., T, D)` with even `D`.
+        base: Rotary frequency base $\\theta$ (default `10000.0`).
+        offset: Starting position index offset (default `0`).
+
+    Returns:
+        Rotated tensor symbol with the same shape and dtype as `input`.
+    """
+    return g.op(
+        OP.ROPE,
+        input,
+        attributes=AttributeVector(
+            Attribute("base", base),
+            Attribute("offset", offset),
+        ),
+    )
+
+
+def causal_mask(mut g: Graph, scores: Symbol) -> Symbol:
+    """Mask strictly upper-triangular future positions with $-\\infty$.
+
+    Args:
+        g: Computation graph to append the operation to.
+        scores: Attention score symbol of shape `(..., T_q, T_k)`.
+
+    Returns:
+        Causally masked score symbol with the same shape and dtype.
+    """
+    return g.op(OP.CAUSAL_MASK, scores)
+
+
+def scaled_dot_product_attention(
+    mut g: Graph,
+    query: Symbol,
+    key: Symbol,
+    value: Symbol,
+    is_causal: Bool = False,
+    dropout_p: Float64 = 0.0,
+    scale: Optional[Float64] = None,
+) -> Symbol:
+    """Compute scaled dot-product attention on 4D `(B, H, T, D)` tensors.
+
+    Computes $\\text{Softmax}\\left(\\frac{Q K^T}{\\sqrt{D}} + M\\right) V$,
+    supporting optional causal masking and attention dropout.
+
+    Args:
+        g: Computation graph to append the attention subgraph to.
+        query: Query tensor symbol of shape `(B, H, T_q, D)`.
+        key: Key tensor symbol of shape `(B, H, T_k, D)`.
+        value: Value tensor symbol of shape `(B, H, T_k, D_v)`.
+        is_causal: Whether to apply an upper-triangular causal mask.
+        dropout_p: Dropout probability applied to attention weights (`0.0` disables).
+        scale: Optional scale override (defaults to $1 / \\sqrt{D}$).
+
+    Returns:
+        Context tensor symbol of shape `(B, H, T_q, D_v)`.
+    """
+    var d_k = query.shape[query.shape.rank() - 1]
+    var scale_val = scale.or_else(1.0 / sqrt(Float64(d_k)))
+    var k_t = g.op(
+        OP.TRANSPOSE,
+        key,
+        attributes=AttributeVector(Attribute("axes", TensorShape(0, 1, 3, 2))),
+    )
+    var scores = g.op(OP.DOT, query, k_t)
+    scores = g.op(OP.MUL, scores, scale_val)
+    if is_causal:
+        scores = causal_mask(g, scores)
+    var probs = softmax(g, scores, axis=3)
+    if dropout_p > 0.0:
+        probs = dropout(g, probs, p=dropout_p)
+    return g.op(OP.DOT, probs, value)

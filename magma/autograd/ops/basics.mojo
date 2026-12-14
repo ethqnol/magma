@@ -4,7 +4,7 @@ from std.algorithm.functional import vectorize
 from std.math import exp, log
 from std.memory import unsafe_memcpy
 from std.utils.index import IndexList
-from std.utils.numerics import isinf
+from std.utils.numerics import inf, isinf
 
 from magma import (
     ImmTensorView,
@@ -485,8 +485,17 @@ struct EXP:
     ](
         res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
     ) where dt.is_floating_point():
-        """Forward operation of exp."""
-        elwise_transform[exp](res, t1)
+        """Forward operation of exp (with exact `exp(-inf) == 0.0`)."""
+        var res_ptr = res.data()
+        var t1_ptr = t1.data()
+        var neg_inf = -inf[dt]()
+
+        def v_exp[w: Int](i: Int) {imm res_ptr, imm t1_ptr, imm neg_inf}:
+            var v = t1_ptr.unsafe_load[width=w](i)
+            var out = v.eq(neg_inf).select(SIMD[dt, w](0), exp(v))
+            res_ptr.unsafe_store(i, out)
+
+        vectorize[nelts_of[dt]()](t1_shape.num_elements(), v_exp)
 
     @staticmethod
     def backward[

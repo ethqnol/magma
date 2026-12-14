@@ -9,6 +9,7 @@ from .tensor import (
 from .model import Model
 from .module import Module
 
+from .layers.attention import MultiHeadAttention, RoPE
 from .layers.linear import Linear
 from .layers.conv import Conv2d
 from .layers.dropout import Dropout
