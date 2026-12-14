@@ -15,11 +15,22 @@ struct ReLU(Copyable, Module, Movable):
 
 
 struct LeakyReLU(Copyable, Module, Movable):
-    """Leaky ReLU module with slope $\\alpha$ for negative inputs."""
+    """Leaky ReLU module with slope $\\alpha$ for negative inputs.
+
+    $$
+    \\text{LeakyReLU}(x) = \\begin{cases} x & x \\ge 0 \\\\ \\alpha x & x < 0 \\end{cases}
+    $$
+    """
 
     var negative_slope: Float64
+    """Slope applied to negative elements (`x < 0`)."""
 
     def __init__(out self, negative_slope: Float64 = 0.01):
+        """Construct a LeakyReLU module.
+
+        Args:
+            negative_slope: Negative-side slope `alpha` (default `0.01`).
+        """
         self.negative_slope = negative_slope
 
     def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
@@ -47,11 +58,22 @@ struct Tanh(Copyable, Module, Movable):
 
 
 struct Softmax(Copyable, Module, Movable):
-    """Numerically stable softmax normalization module along `axis`."""
+    """Numerically stable softmax normalization module along `axis`.
+
+    $$
+    \\text{Softmax}(x)_i = \\frac{e^{x_i - m}}{\\sum_j e^{x_j - m}}, \\qquad m = \\max_j x_j
+    $$
+    """
 
     var axis: Int
+    """Dimension along which probabilities are normalized to sum to 1."""
 
     def __init__(out self, axis: Int):
+        """Construct a Softmax module.
+
+        Args:
+            axis: Dimension along which Softmax is computed.
+        """
         self.axis = axis
 
     def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
@@ -59,11 +81,22 @@ struct Softmax(Copyable, Module, Movable):
 
 
 struct LogSoftmax(Copyable, Module, Movable):
-    """Numerically stable log-softmax module along `axis`."""
+    """Numerically stable log-softmax module along `axis`.
+
+    $$
+    \\text{LogSoftmax}(x)_i = (x_i - m) - \\log\\sum_j e^{x_j - m}, \\qquad m = \\max_j x_j
+    $$
+    """
 
     var axis: Int
+    """Dimension along which log-probabilities are normalized."""
 
     def __init__(out self, axis: Int):
+        """Construct a LogSoftmax module.
+
+        Args:
+            axis: Dimension along which LogSoftmax is computed.
+        """
         self.axis = axis
 
     def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
@@ -81,11 +114,30 @@ struct SiLU(Copyable, Module, Movable):
 
 
 struct GELU(Copyable, Module, Movable):
-    """Gaussian Error Linear Unit module (`"none"` or `"tanh"`)."""
+    """Gaussian Error Linear Unit module (`"none"` or `"tanh"`).
+
+    Computes exact GELU when `approximate="none"`:
+
+    $$
+    \\text{GELU}(x) = \\frac{x}{2}\\left(1 + \\text{erf}\\!\\left(\\frac{x}{\\sqrt{2}}\\right)\\right)
+    $$
+
+    or the Hendrycks-Gimpel approximation when `approximate="tanh"`:
+
+    $$
+    \\text{GELU}(x) \\approx \\frac{x}{2}\\left(1 + \\tanh\\!\\left(\\sqrt{\\frac{2}{\\pi}}(x + 0.044715\\, x^3)\\right)\\right)
+    $$
+    """
 
     var approximate: String
+    """Approximation mode: `"none"` (exact `erf`) or `"tanh"`."""
 
     def __init__(out self, approximate: String = "none"):
+        """Construct a GELU module.
+
+        Args:
+            approximate: `"none"` for exact GELU or `"tanh"` for fast tanh approx.
+        """
         self.approximate = approximate
 
     def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:

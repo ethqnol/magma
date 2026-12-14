@@ -10,21 +10,42 @@ from ..module import Module
 struct LayerNorm(Copyable, Module, Movable):
     """Layer normalization module over the trailing feature dimension.
 
-    Computes $y = \\frac{x - \\mu}{\\sqrt{\\sigma^2 + \\epsilon}} \\odot \\gamma + \\beta$
-    in `accum_dtype` with `weight_decay=False` on both $\\gamma$ and $\\beta$.
+    Normalizes each row $x \\in \\mathbb{R}^D$ using two-pass centered variance
+    in `accum_dtype` and applies learnable affine parameters $\\gamma, \\beta$:
+
+    $$
+    \\mu = \\frac{1}{D}\\sum_{i=1}^{D} x_i, \\qquad
+    \\sigma^2 = \\frac{1}{D}\\sum_{i=1}^{D} (x_i - \\mu)^2
+    $$
+
+    $$
+    y = \\frac{x - \\mu}{\\sqrt{\\sigma^2 + \\epsilon}} \\odot \\gamma + \\beta
+    $$
+
+    Both `weight` ($\\gamma$, initialized to $1$) and `bias_sym` ($\\beta$,
+    initialized to $0$) are created with `weight_decay=False`.
     """
 
     var normalized_shape: Optional[Int]
+    """Expected trailing dimension `D` (`None` infers on first call)."""
     var eps: Float64
+    """Stability constant added to variance inside the square root."""
     var weight: Optional[Symbol]
+    """Cached learnable scale parameter symbol `gamma` (`weight_decay=False`)."""
     var bias_sym: Optional[Symbol]
+    """Cached learnable shift parameter symbol `beta` (`weight_decay=False`)."""
 
     def __init__(
         out self,
         normalized_shape: Optional[Int] = None,
         eps: Float64 = 1e-5,
     ):
-        """Construct a LayerNorm module."""
+        """Construct a LayerNorm module.
+
+        Args:
+            normalized_shape: Expected trailing feature width `D` (or `None`).
+            eps: Numerical stability constant added to the denominator variance.
+        """
         self.normalized_shape = normalized_shape
         self.eps = eps
         self.weight = None
@@ -68,20 +89,35 @@ struct LayerNorm(Copyable, Module, Movable):
 struct RMSNorm(Copyable, Module, Movable):
     """Root mean square normalization module over the trailing dimension.
 
-    Computes $y = \\frac{x}{\\sqrt{\\frac{1}{D}\\sum_i x_i^2 + \\epsilon}} \\odot \\gamma$
-    in `accum_dtype` with `weight_decay=False` on $\\gamma$.
+    Normalizes each row $x \\in \\mathbb{R}^D$ by its root mean square in
+    `accum_dtype` without mean-centering or bias:
+
+    $$
+    \\text{RMS}(x) = \\sqrt{\\frac{1}{D}\\sum_{i=1}^{D} x_i^2 + \\epsilon}, \\qquad
+    y = \\frac{x}{\\text{RMS}(x)} \\odot \\gamma
+    $$
+
+    `weight` ($\\gamma$, initialized to $1$) is created with `weight_decay=False`.
     """
 
     var normalized_shape: Optional[Int]
+    """Expected trailing dimension `D` (`None` infers on first call)."""
     var eps: Float64
+    """Stability constant added to mean square inside the square root."""
     var weight: Optional[Symbol]
+    """Cached learnable scale parameter symbol `gamma` (`weight_decay=False`)."""
 
     def __init__(
         out self,
         normalized_shape: Optional[Int] = None,
         eps: Float64 = 1e-6,
     ):
-        """Construct an RMSNorm module."""
+        """Construct an RMSNorm module.
+
+        Args:
+            normalized_shape: Expected trailing feature width `D` (or `None`).
+            eps: Numerical stability constant added to the mean square.
+        """
         self.normalized_shape = normalized_shape
         self.eps = eps
         self.weight = None

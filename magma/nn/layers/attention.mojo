@@ -9,13 +9,34 @@ from .linear import Linear
 
 
 struct RoPE(Copyable, Module, Movable):
-    """Rotary Position Embedding module (half-split / Llama convention)."""
+    """Rotary Position Embedding module (half-split / Llama convention).
+
+    Rotates pairs $(x_{t, i}, x_{t, i + D/2})$ along the trailing $(T, D)$
+    dimensions using frequencies $\\theta_{t, i} = (t + \\text{offset}) \\cdot \\text{base}^{-2i/D}$:
+
+    $$
+    \\begin{pmatrix} y_{t, i} \\\\ y_{t, i + D/2} \\end{pmatrix}
+    =
+    \\begin{pmatrix} \\cos\\theta_{t, i} & -\\sin\\theta_{t, i} \\\\ \\sin\\theta_{t, i} & \\cos\\theta_{t, i} \\end{pmatrix}
+    \\begin{pmatrix} x_{t, i} \\\\ x_{t, i + D/2} \\end{pmatrix}
+    $$
+
+    Because the rotation matrix is orthogonal, $\\|y\\|_2 = \\|x\\|_2$ and the
+    backward pass applies the exact inverse rotation $R(-\\theta)$.
+    """
 
     var base: Float64
+    """Rotary frequency base (default `10000.0`; Llama 3 uses `500000.0`)."""
     var offset: Int
+    """Starting position index added to token position `t`."""
 
     def __init__(out self, base: Float64 = 10000.0, offset: Int = 0):
-        """Construct a RoPE module."""
+        """Construct a RoPE module.
+
+        Args:
+            base: Rotary frequency base theta.
+            offset: Position offset for sequence slicing or KV-cache decoding.
+        """
         self.base = base
         self.offset = offset
 
@@ -51,21 +72,46 @@ def _repeat_kv(mut g: Graph, x: Symbol, n_rep: Int) -> Symbol:
 
 
 struct MultiHeadAttention(Copyable, Module, Movable):
-    """Multi-head self-attention with optional GQA, RoPE, and causal mask."""
+    """Multi-head self-attention with optional GQA, RoPE, and causal mask.
+
+    Projects input $X \\in \\mathbb{R}^{B \\times T \\times D}$ into $H$ query
+    heads and $H_{\\text{kv}}$ key/value heads ($H_{\\text{kv}} \\mid H$,
+    supporting Grouped Query Attention), optionally applies `RoPE`, and computes
+    scaled dot-product attention:
+
+    $$
+    \\text{Attention}(Q, K, V) = \\text{Softmax}\\!\\left(\\frac{Q K^T}{\\sqrt{D_h}} + M\\right) V
+    $$
+
+    where $M_{i, j} = -\\infty$ for $j > i$ when `is_causal=True` and $0$
+    otherwise.
+    """
 
     var embed_dim: Int
+    """Total model embedding dimension `D` (`num_heads * head_dim`)."""
     var num_heads: Int
+    """Number of query attention heads `H`."""
     var num_kv_heads: Int
+    """Number of key/value heads `H_kv` (`< num_heads` enables GQA)."""
     var head_dim: Int
+    """Per-head projection width `D_h = embed_dim // num_heads`."""
     var is_causal: Bool
+    """Whether to apply an upper-triangular causal attention mask."""
     var use_rope: Bool
+    """Whether to apply `RoPE` to query and key heads before attention."""
     var dropout_p: Float64
+    """Dropout probability applied to attention probabilities during training."""
 
     var q_proj: Linear
+    """Query projection `Linear(embed_dim, num_heads * head_dim)`."""
     var k_proj: Linear
+    """Key projection `Linear(embed_dim, num_kv_heads * head_dim)`."""
     var v_proj: Linear
+    """Value projection `Linear(embed_dim, num_kv_heads * head_dim)`."""
     var out_proj: Linear
+    """Output projection `Linear(embed_dim, embed_dim)`."""
     var rope: RoPE
+    """Rotary position embedding module used when `use_rope=True`."""
 
     def __init__(
         out self,
@@ -78,7 +124,18 @@ struct MultiHeadAttention(Copyable, Module, Movable):
         rope_base: Float64 = 10000.0,
         dropout_p: Float64 = 0.0,
     ):
-        """Construct a MultiHeadAttention (or GQA) module."""
+        """Construct a MultiHeadAttention (or GQA) module.
+
+        Args:
+            embed_dim: Total embedding dimension `D` (divisible by `num_heads`).
+            num_heads: Number of query heads `H`.
+            num_kv_heads: Number of KV heads `H_kv` (defaults to `num_heads`).
+            bias: Whether Q/K/V/O linear projections include bias terms.
+            is_causal: Whether to apply causal masking to future tokens.
+            use_rope: Whether to apply `RoPE` to Q and K (requires even `head_dim`).
+            rope_base: Frequency base for `RoPE` when `use_rope=True`.
+            dropout_p: Attention weight dropout probability during training.
+        """
         if num_heads <= 0 or embed_dim <= 0 or embed_dim % num_heads != 0:
             abort(
                 "MultiHeadAttention: embed_dim must be positive and divisible"
