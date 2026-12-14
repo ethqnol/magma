@@ -7,8 +7,8 @@ import rehypeKatex from 'rehype-katex';
 const config: Config = {
   title: 'Magma',
   tagline: 'Pure Mojo 1.x deep learning framework with compile-time computation graphs',
-  url: 'https://ethqnol.github.io',
-  baseUrl: '/magma/',
+  url: 'https://magma.strata-ml.dev',
+  baseUrl: '/',
   organizationName: 'ethqnol',
   projectName: 'magma',
   onBrokenLinks: 'throw',
