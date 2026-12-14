@@ -126,6 +126,7 @@ pixi run example-housing     # Linear regression on Boston Housing
 pixi run example-sin         # MLP sine function approximation
 pixi run example-mnist       # CNN training on MNIST subset
 pixi run example-mnist-load  # ONNX weight load, inference, and export
+pixi run example-transformer # Pure-Mojo TinyGPT (RMSNorm + RoPE + GQA + SwiGLU)
 ```
 
 Compare with the PyTorch reference scripts:
@@ -206,7 +207,7 @@ tests/
 - [x] Modern activations & gated MLPs: `GELU`, `SiLU`, `SwiGLU`
 - [x] Regularization & mode control: `Dropout` and `Model.train()` / `Model.eval()`
 - [x] Sequence & attention building blocks: causal `MultiHeadAttention` (with GQA), rotary embeddings (`RoPE`), `F.scaled_dot_product_attention`
-- [ ] End-to-end pure-Mojo Transformer language model training and inference example
+- [x] End-to-end pure-Mojo Transformer language model training and inference example (`examples/tiny_gpt.mojo`)
 
 ### Optimization & Training
 - [x] `Optimizer` trait and SIMD-vectorized `Adam` with hoisted `Float64` bias correction
