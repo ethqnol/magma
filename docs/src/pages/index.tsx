@@ -5,8 +5,7 @@ import CodeBlock from '@theme/CodeBlock';
 import styles from './index.module.css';
 
 const EXAMPLE_CODE = `import magma.nn as nn
-import magma.nn.functional as F
-from magma import Graph, OP, Symbol, TensorShape
+from magma import Graph, OP, Symbol
 from magma.nn import Module
 
 struct TransformerBlock(Copyable, Module, Movable):
@@ -15,11 +14,16 @@ struct TransformerBlock(Copyable, Module, Movable):
     var norm2: nn.RMSNorm
     var ffn: nn.SwiGLU
 
-    def __init__(out self, d_model: Int, n_heads: Int, n_kv_heads: Int):
+    def __init__(
+        out self, d_model: Int, n_heads: Int, n_kv_heads: Int
+    ):
         self.norm1 = nn.RMSNorm(d_model)
         self.attn = nn.MultiHeadAttention(
-            embed_dim=d_model, num_heads=n_heads,
-            num_kv_heads=n_kv_heads, is_causal=True, use_rope=True,
+            embed_dim=d_model,
+            num_heads=n_heads,
+            num_kv_heads=n_kv_heads,
+            is_causal=True,
+            use_rope=True,
         )
         self.norm2 = nn.RMSNorm(d_model)
         self.ffn = nn.SwiGLU(d_model, hidden_dim=d_model * 2)
@@ -97,7 +101,7 @@ export default function Home(): ReactNode {
             </div>
           </div>
           <div className={styles.heroCode}>
-            <CodeBlock language="python" title="TransformerBlock.mojo">
+            <CodeBlock language="mojo" title="TransformerBlock.mojo">
               {EXAMPLE_CODE}
             </CodeBlock>
           </div>
