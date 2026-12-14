@@ -65,6 +65,11 @@ const config: Config = {
           label: 'Docs',
         },
         {
+          to: '/guides/architecture',
+          label: 'Guides',
+          position: 'left',
+        },
+        {
           to: '/api/magma',
           label: 'API Reference',
           position: 'left',

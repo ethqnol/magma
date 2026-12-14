@@ -1,0 +1,9 @@
+{
+  "label": "Guides",
+  "position": 3,
+  "collapsed": false,
+  "link": {
+    "type": "generated-index",
+    "description": "Core concepts, tutorials, and patterns for building and training models in Magma."
+  }
+}
