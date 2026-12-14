@@ -24,6 +24,7 @@ from .basics import (
     TRANSPOSE,
 )
 from .conv import CONV2D
+from .dropout import DROPOUT
 from .dynamics import CONCAT, SPLIT
 from .embedding import EMBEDDING
 from .loss_ops import CROSS_ENTROPY_IDX
@@ -80,6 +81,7 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime GELU = OP(33, "GELU")
     comptime LAYERNORM = OP(34, "LAYERNORM")
     comptime RMSNORM = OP(35, "RMSNORM")
+    comptime DROPOUT = OP(36, "DROPOUT")
 
     var id: UInt8
     var name: Bytes[16]
@@ -164,6 +166,8 @@ def static_result_shape(
         return SILU.result_shape(t1_shape)
     elif op == OP.GELU:
         return GELU.result_shape(t1_shape)
+    elif op == OP.DROPOUT:
+        return DROPOUT.result_shape(t1_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1)

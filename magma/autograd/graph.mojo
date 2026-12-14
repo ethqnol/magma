@@ -235,6 +235,31 @@ struct Graph(Copyable, Movable):
     ):
         self.nodes.append(Node(op, inputs^, outputs^, attributes))
 
+    def dropout(mut self, x: Symbol, p: Float64 = 0.5) -> Symbol:
+        """Append an inverted dropout node with a saved boolean mask output."""
+        if p < 0.0 or p > 1.0:
+            abort("Graph.dropout: drop probability p must be in [0, 1]")
+        var y = Symbol(
+            self.symbol_count,
+            x.dtype,
+            x.shape,
+            x.trainable and x.dtype.is_floating_point(),
+        )
+        self.symbol_count += 1
+        var mask = Symbol(self.symbol_count, DType.bool, x.shape, False)
+        self.symbol_count += 1
+        var inputs: List[Symbol] = [x]
+        var outputs: List[Symbol] = [y, mask]
+        self.nodes.append(
+            Node(
+                OP.DROPOUT,
+                inputs^,
+                outputs^,
+                AttributeVector(Attribute("p", p)),
+            )
+        )
+        return y
+
     def concat(mut self, *operands: Symbol, dim: Int = 0) -> Symbol:
         var attributes = AttributeVector(Attribute("dim", dim))
         var res_shape = dynamic_result_shape(OP.CONCAT, operands, attributes)[0]

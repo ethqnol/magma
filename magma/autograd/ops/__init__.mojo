@@ -1,4 +1,5 @@
 from .basics import CAST
+from .dropout import DROPOUT
 from .embedding import EMBEDDING
 from .loss_ops import CROSS_ENTROPY_IDX
 from .ops import (
