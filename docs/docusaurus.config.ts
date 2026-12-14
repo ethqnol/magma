@@ -99,7 +99,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} Magma Contributors. Built with Docusaurus.`,
+      copyright: 'Copyright © 2026 Ethan Wu.',
     },
     prism: {
       theme: prismThemes.github,
