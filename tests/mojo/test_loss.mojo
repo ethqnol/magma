@@ -16,7 +16,7 @@ def test_MSE_perfect() raises:
         var y_pred = g.input(y_pred_shape)
         var y_true = g.input(y_true_shape)
 
-        var loss = MSELoss(g, y_pred, y_true)
+        var loss = MSELoss()(g, y_pred, y_true)
 
         g.out(loss)
 
@@ -49,7 +49,7 @@ def test_MSE_imperfect() raises:
         var y_pred = g.input(y_pred_shape)
         var y_true = g.input(y_true_shape)
 
-        var loss = MSELoss(g, y_pred, y_true)
+        var loss = MSELoss()(g, y_pred, y_true)
 
         g.out(loss)
 
@@ -90,7 +90,7 @@ def test_CrossEntropy_perfect() raises:
         var y_pred = g.input(y_pred_shape)
         var y_true = g.input(y_true_shape)
 
-        var loss = CrossEntropyLoss(g, y_pred, y_true)
+        var loss = CrossEntropyLoss()(g, y_pred, y_true)
 
         g.out(loss)
 
@@ -134,7 +134,7 @@ def test_CrossEntropy_imperfect() raises:
         var y_pred = g.input(y_pred_shape)
         var y_true = g.input(y_true_shape)
 
-        var loss = CrossEntropyLoss(g, y_pred, y_true)
+        var loss = CrossEntropyLoss()(g, y_pred, y_true)
 
         g.out(loss)
 

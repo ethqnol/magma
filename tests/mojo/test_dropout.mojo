@@ -15,7 +15,8 @@ def test_train_eval_mode_and_determinism() raises:
     def create_graph() -> Graph:
         var g = Graph()
         var x = g.input(TensorShape(32))
-        var y = Dropout(g, x, p=0.5)
+        var drop = Dropout(p=0.5)
+        var y = drop(g, x)
         g.out(y)
         return g^
 
@@ -78,7 +79,8 @@ def test_dropout_saved_mask_exact_backward_with_zero_inputs() raises:
             # Even indices are 0.0 to catch naive `y != 0` mask inference bugs.
             x_vals.append(0.0 if i % 2 == 0 else 2.5)
         var x = g.param(TensorShape(N), init=Param(x_vals), dtype=DType.float64)
-        var y = Dropout(g, x, p=p)
+        var drop = Dropout(p=p)
+        var y = drop(g, x)
         g.out(y)
         return g^
 
@@ -126,7 +128,8 @@ def test_dropout_edge_probabilities_and_fanout_accumulation() raises:
             init=Param(List[Float64](length=N, fill=3.0)),
             dtype=DType.float64,
         )
-        var y = Dropout(g, x, p=0.0)
+        var drop = Dropout(p=0.0)
+        var y = drop(g, x)
         g.out(y)
         return g^
 
@@ -151,7 +154,8 @@ def test_dropout_edge_probabilities_and_fanout_accumulation() raises:
             init=Param(List[Float64](length=N, fill=3.0)),
             dtype=DType.float64,
         )
-        var y = Dropout(g, x, p=1.0)
+        var drop = Dropout(p=1.0)
+        var y = drop(g, x)
         g.out(y)
         return g^
 
@@ -173,7 +177,8 @@ def test_dropout_edge_probabilities_and_fanout_accumulation() raises:
             init=Param(List[Float64](length=N, fill=2.0)),
             dtype=DType.float64,
         )
-        var d = Dropout(g, x, p=0.5)
+        var drop = Dropout(p=0.5)
+        var d = drop(g, x)
         var y = g.op(OP.ADD, x, d)
         g.out(y)
         return g^
@@ -202,7 +207,8 @@ def check_dropout_stats[dt: DType]() raises:
     def create_graph() -> Graph:
         var g = Graph(default_dtype=dt)
         var x = g.input(TensorShape(N), dtype=dt)
-        var y = Dropout(g, x, p=p)
+        var drop = Dropout(p=p)
+        var y = drop(g, x)
         g.out(y)
         return g^
 

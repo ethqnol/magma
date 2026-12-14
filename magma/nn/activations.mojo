@@ -1,65 +1,92 @@
-from magma import Graph, OP, Symbol, Tensor, TensorShape, dtype
-from magma.autograd.attributes import Attribute, AttributeVector
+from magma import Graph, Symbol
+
+from . import functional as F
+from .module import Module
 
 
-def ReLU(mut g: Graph, input: Symbol) -> Symbol:
-    return g.op(OP.RELU, input)
+struct ReLU(Copyable, Module, Movable):
+    """Rectified Linear Unit module: $\\text{ReLU}(x) = \\max(0, x)$."""
+
+    def __init__(out self):
+        pass
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.relu(g, x)
 
 
-def LeakyReLU(
-    mut g: Graph, input: Symbol, negative_slope: Float64 = 0.01
-) -> Symbol:
-    return g.op(
-        OP.LEAKYRELU,
-        input,
-        attributes=AttributeVector(Attribute("negative_slope", negative_slope)),
-    )
+struct LeakyReLU(Copyable, Module, Movable):
+    """Leaky ReLU module with slope $\\alpha$ for negative inputs."""
+
+    var negative_slope: Float64
+
+    def __init__(out self, negative_slope: Float64 = 0.01):
+        self.negative_slope = negative_slope
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.leaky_relu(g, x, negative_slope=self.negative_slope)
 
 
-def Sigmoid(mut g: Graph, input: Symbol) -> Symbol:
-    return g.op(OP.SIGMOID, input)
+struct Sigmoid(Copyable, Module, Movable):
+    """Logistic sigmoid module: $\\sigma(x) = 1 / (1 + e^{-x})$."""
+
+    def __init__(out self):
+        pass
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.sigmoid(g, x)
 
 
-def Tanh(mut g: Graph, input: Symbol) -> Symbol:
-    return g.op(OP.TANH, input)
+struct Tanh(Copyable, Module, Movable):
+    """Hyperbolic tangent activation module: $\\tanh(x)$."""
+
+    def __init__(out self):
+        pass
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.tanh(g, x)
 
 
-def Softmax(mut g: Graph, input: Symbol, axis: Int) -> Symbol:
-    var max_values = g.op(
-        OP.MAX, input, attributes=AttributeVector(Attribute("axis", axis))
-    )
-    var input_minus_max = g.op(OP.SUB, input, max_values)
-    var exp_values = g.op(OP.EXP, input_minus_max)
-    var sum_values = g.op(
-        OP.SUM, exp_values, attributes=AttributeVector(Attribute("axis", axis))
-    )
+struct Softmax(Copyable, Module, Movable):
+    """Numerically stable softmax normalization module along `axis`."""
 
-    return g.op(OP.DIV, exp_values, sum_values)
+    var axis: Int
 
+    def __init__(out self, axis: Int):
+        self.axis = axis
 
-def LogSoftmax(mut g: Graph, input: Symbol, axis: Int) -> Symbol:
-    var max_values = g.op(
-        OP.MAX, input, attributes=AttributeVector(Attribute("axis", axis))
-    )
-    var input_minus_max = g.op(OP.SUB, input, max_values)
-    var exp_values = g.op(OP.EXP, input_minus_max)
-    var sum_values = g.op(
-        OP.SUM, exp_values, attributes=AttributeVector(Attribute("axis", axis))
-    )
-    var log_values = g.op(OP.LOG, sum_values)
-
-    return g.op(OP.SUB, input_minus_max, log_values)
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.softmax(g, x, axis=self.axis)
 
 
-def SiLU(mut g: Graph, input: Symbol) -> Symbol:
-    """Sigmoid Linear Unit activation: `x * sigmoid(x)`."""
-    return g.op(OP.SILU, input)
+struct LogSoftmax(Copyable, Module, Movable):
+    """Numerically stable log-softmax module along `axis`."""
+
+    var axis: Int
+
+    def __init__(out self, axis: Int):
+        self.axis = axis
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.log_softmax(g, x, axis=self.axis)
 
 
-def GELU(mut g: Graph, input: Symbol, approximate: String = "none") -> Symbol:
-    """Gaussian Error Linear Unit activation (`'none'` or `'tanh'`)."""
-    return g.op(
-        OP.GELU,
-        input,
-        attributes=AttributeVector(Attribute("approximate", approximate)),
-    )
+struct SiLU(Copyable, Module, Movable):
+    """Sigmoid Linear Unit (Swish) module: $\\text{SiLU}(x) = x \\sigma(x)$."""
+
+    def __init__(out self):
+        pass
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.silu(g, x)
+
+
+struct GELU(Copyable, Module, Movable):
+    """Gaussian Error Linear Unit module (`"none"` or `"tanh"`)."""
+
+    var approximate: String
+
+    def __init__(out self, approximate: String = "none"):
+        self.approximate = approximate
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.gelu(g, x, approximate=self.approximate)

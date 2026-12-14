@@ -10,7 +10,8 @@ from std.utils.index import IndexList
 from magma import Graph, OP, Tensor, TensorShape
 from magma.autograd.attributes import Attribute, AttributeVector
 from magma.autograd.params import Param
-from magma.nn import Linear, MSELoss, Model, ReLU, optim
+import magma.nn.functional as F
+from magma.nn import Linear, MSELoss, Model, optim
 from magma.utils.tensorutils import fill
 
 from tests import assert_tensors_equal
@@ -21,9 +22,11 @@ def check_mlp_training[dt: DType]() raises:
         var g = Graph(default_dtype=dt)
         var x = g.input(TensorShape(4, 3))
         var y = g.input(TensorShape(4, 2))
-        var h = ReLU(g, Linear(g, x, 8))
-        var pred = Linear(g, h, 2)
-        var loss = MSELoss(g, pred, y)
+        var fc1 = Linear(8)
+        var fc2 = Linear(2)
+        var h = F.relu(g, fc1(g, x))
+        var pred = fc2(g, h)
+        var loss = MSELoss()(g, pred, y)
         g.out(pred)
         g.loss(loss)
         return g^
@@ -99,7 +102,7 @@ def test_cast_mixed_precision_forward_and_backward() raises:
         var y_bf16 = g.op(OP.DOT, x, w)
         var y_f32 = g.cast(y_bf16, DType.float32)
         var target = g.input(TensorShape(2, 2), dtype=DType.float32)
-        var loss = MSELoss(g, y_f32, target)
+        var loss = F.mse_loss(g, y_f32, target)
         g.out(y_f32)
         g.loss(loss)
         return g^
@@ -216,7 +219,7 @@ def test_integer_ops_and_mixed_outputs() raises:
             xi,
             attributes=AttributeVector(Attribute("shape", TensorShape(3, 2))),
         )
-        var rf = ReLU(g, xf)
+        var rf = F.relu(g, xf)
         g.out(ri)
         g.out(rf)
         return g^

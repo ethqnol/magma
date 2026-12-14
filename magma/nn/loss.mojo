@@ -1,31 +1,33 @@
-import magma.nn as nn
-from magma import Graph, OP, Symbol, Tensor, TensorShape
+from magma import Graph, Symbol
+
+from . import functional as F
 
 
-def MSELoss(
-    mut g: Graph,
-    y_pred: Symbol,
-    y_true: Symbol,
-) -> Symbol:
-    var diff = g.op(OP.SUB, y_true, y_pred)
-    var loss = g.op(OP.POW, diff, 2)
-    var mean_loss = g.op(OP.MEAN, loss)
+struct MSELoss(Copyable, Movable):
+    """Mean Squared Error loss module."""
 
-    return mean_loss
+    def __init__(out self):
+        pass
+
+    def forward(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Compute mean squared error between `y_pred` and `y_true`."""
+        return F.mse_loss(g, y_pred, y_true)
+
+    def __call__(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Invoke `self.forward(g, y_pred, y_true)`."""
+        return self.forward(g, y_pred, y_true)
 
 
-def CrossEntropyLoss(
-    mut g: Graph,
-    y_pred: Symbol,
-    y_true: Symbol,
-) -> Symbol:
-    if y_true.dtype.is_integral():
-        return g.op(OP.CROSS_ENTROPY_IDX, y_pred, y_true)
+struct CrossEntropyLoss(Copyable, Movable):
+    """Cross-entropy loss module for integer indices or soft targets."""
 
-    var log_softmax = nn.LogSoftmax(g, y_pred, axis=1)
+    def __init__(out self):
+        pass
 
-    var targets_log_softmax = g.op(OP.MUL, y_true, log_softmax)
-    var ret = g.op(OP.SUM, targets_log_softmax)
-    var neg_div_n = g.op(OP.MUL, ret, -1.0 / Float64(y_pred.shape[0]))
+    def forward(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Compute mean cross-entropy loss from unnormalized logits."""
+        return F.cross_entropy(g, y_pred, y_true)
 
-    return neg_div_n
+    def __call__(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Invoke `self.forward(g, y_pred, y_true)`."""
+        return self.forward(g, y_pred, y_true)

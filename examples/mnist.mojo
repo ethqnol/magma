@@ -2,52 +2,66 @@ from std.time import monotonic as now
 from std.utils.index import IndexList
 
 import magma.nn as nn
+import magma.nn.functional as F
 from magma import Graph, OP, Symbol, Tensor, TensorShape, dtype
 from magma.autograd.attributes import Attribute, AttributeVector
-from magma.nn import optim
+from magma.nn import Module, optim
 from magma.utils.dataloader import DataLoader
 from magma.utils.datasets import MNIST
+
+
+struct CNN(Copyable, Module, Movable):
+    var conv1: nn.Conv2d
+    var pool1: nn.MaxPool2d
+    var conv2: nn.Conv2d
+    var pool2: nn.MaxPool2d
+    var out: nn.Linear
+
+    def __init__(out self):
+        self.conv1 = nn.Conv2d(
+            in_channels=1,
+            out_channels=16,
+            kernel_size=IndexList[2](5, 5),
+            padding=IndexList[2](2, 2),
+        )
+        self.pool1 = nn.MaxPool2d(kernel_size=IndexList[2](2, 2))
+        self.conv2 = nn.Conv2d(
+            in_channels=16,
+            out_channels=32,
+            kernel_size=IndexList[2](5, 5),
+            padding=IndexList[2](2, 2),
+        )
+        self.pool2 = nn.MaxPool2d(kernel_size=IndexList[2](2, 2))
+        self.out = nn.Linear(32 * 7 * 7, 10)
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        var h = self.pool1(g, F.relu(g, self.conv1(g, x)))
+        h = self.pool2(g, F.relu(g, self.conv2(g, h)))
+        var flat = g.op(
+            OP.RESHAPE,
+            h,
+            attributes=AttributeVector(
+                Attribute(
+                    "shape",
+                    TensorShape(
+                        h.shape[0], h.shape[1] * h.shape[2] * h.shape[3]
+                    ),
+                )
+            ),
+        )
+        return self.out(g, flat)
 
 
 def create_CNN(batch_size: Int) -> Graph:
     var g = Graph()
     var x = g.input(TensorShape(batch_size, 1, 28, 28))
 
-    var x1 = nn.Conv2d(
-        g,
-        x,
-        out_channels=16,
-        kernel_size=IndexList[2](5, 5),
-        padding=IndexList[2](2, 2),
-    )
-    var x2 = nn.ReLU(g, x1)
-    var x3 = nn.MaxPool2d(g, x2, kernel_size=IndexList[2](2, 2))
-    var x4 = nn.Conv2d(
-        g,
-        x3,
-        out_channels=32,
-        kernel_size=IndexList[2](5, 5),
-        padding=IndexList[2](2, 2),
-    )
-    var x5 = nn.ReLU(g, x4)
-    var x6 = nn.MaxPool2d(g, x5, kernel_size=IndexList[2](2, 2))
-    var x7 = g.op(
-        OP.RESHAPE,
-        x6,
-        attributes=AttributeVector(
-            Attribute(
-                "shape",
-                TensorShape(
-                    x6.shape[0], x6.shape[1] * x6.shape[2] * x6.shape[3]
-                ),
-            )
-        ),
-    )
-    var out = nn.Linear(g, x7, n_outputs=10)
+    var net = CNN()
+    var out = net(g, x)
     g.out(out)
 
     var y_true = g.input(TensorShape(batch_size, 10))
-    var loss = nn.CrossEntropyLoss(g, out, y_true)
+    var loss = F.cross_entropy(g, out, y_true)
     g.loss(loss)
 
     return g^

@@ -93,13 +93,12 @@ def test_embedding_int32_int64_float32_bfloat16() raises:
     def create_layer_graph() -> Graph:
         var g = Graph()
         var idx = g.input(TensorShape(4), dtype=DType.int32)
-        var e = Embedding(
-            g,
-            idx,
+        var emb = Embedding(
             num_embeddings=5,
             embedding_dim=3,
             weight_dtype=DType.bfloat16,
         )
+        var e = emb(g, idx)
         g.out(e)
         return g^
 
@@ -133,7 +132,7 @@ def test_cross_entropy_idx_2d_3d_extreme_and_fanout() raises:
             TensorShape(1, 3),
             init=Param([Float32(-1000.0), Float32(1000.0), Float32(999.0)]),
         )
-        var loss = CrossEntropyLoss(g, logits, targets)
+        var loss = CrossEntropyLoss()(g, logits, targets)
         g.out(loss)
         g.loss(loss)
         return g^
@@ -163,7 +162,7 @@ def test_cross_entropy_idx_2d_3d_extreme_and_fanout() raises:
         for i in range(16):
             w_init.append(Float32(i % 4) * 0.3 - 0.4)
         var logits = g.param(TensorShape(2, 2, 4), init=Param(w_init))
-        var ce = CrossEntropyLoss(g, logits, targets)
+        var ce = CrossEntropyLoss()(g, logits, targets)
         var aux = g.op(OP.MUL, g.op(OP.SUM, logits), 0.5)
         var total = g.op(OP.ADD, ce, aux)
         g.out(total)
@@ -191,7 +190,7 @@ def test_cross_entropy_idx_2d_3d_extreme_and_fanout() raises:
         for i in range(16):
             w_init.append(Float32(i % 4) * 0.3 - 0.4)
         var logits = g.param(TensorShape(2, 2, 4), init=Param(w_init))
-        var ce = CrossEntropyLoss(g, logits, targets)
+        var ce = CrossEntropyLoss()(g, logits, targets)
         g.out(ce)
         g.loss(ce)
         return g^

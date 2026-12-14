@@ -30,7 +30,7 @@ def create_linear_regression(
     g.out(out)
 
     var y_true = g.input(TensorShape(batch_size, n_outputs))
-    var loss = MSELoss(g, out, y_true)
+    var loss = MSELoss()(g, out, y_true)
     g.loss(loss)
 
     return g^

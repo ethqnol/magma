@@ -7,11 +7,11 @@ from std.utils.numerics import max_finite
 from magma import dtype
 from magma.autograd import Graph, OP
 from magma.autograd.attributes import AttributeVector, Attribute
+import magma.nn.functional as F
 from magma.nn import (
     Tensor,
     TensorShape,
     Model,
-    ReLU,
     MaxPool2d,
     CrossEntropyLoss,
     optim,
@@ -51,8 +51,9 @@ def create_CNN(
         ),
     )
 
-    var x2 = ReLU(g, x1)
-    var x3 = MaxPool2d(g, x2, kernel_size=IndexList[2](2, 2))
+    var pool1 = MaxPool2d(kernel_size=IndexList[2](2, 2))
+    var x2 = F.relu(g, x1)
+    var x3 = pool1(g, x2)
 
     # conv2
     var c2_w = g.param(
@@ -71,8 +72,9 @@ def create_CNN(
         ),
     )
 
-    var x5 = ReLU(g, x4)
-    var x6 = MaxPool2d(g, x5, kernel_size=IndexList[2](2, 2))
+    var pool2 = MaxPool2d(kernel_size=IndexList[2](2, 2))
+    var x5 = F.relu(g, x4)
+    var x6 = pool2(g, x5)
     var x6_shape = x6.shape
     var x7 = g.op(
         OP.RESHAPE,
@@ -97,7 +99,7 @@ def create_CNN(
     g.out(out)
 
     var y_true = g.input(TensorShape(batch_size, 10))
-    var loss = CrossEntropyLoss(g, out, y_true)
+    var loss = CrossEntropyLoss()(g, out, y_true)
     g.loss(loss)
 
     return g^

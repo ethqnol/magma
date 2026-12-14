@@ -4,9 +4,9 @@ from std.utils.numerics import inf, max_finite
 
 from magma import Graph, OP, Symbol, Tensor, TensorShape
 from magma.autograd.params import Param
+import magma.nn.functional as F
 from magma.nn import (
     CosineAnnealingLR,
-    GELU,
     Linear,
     LinearLR,
     MSELoss,
@@ -88,10 +88,10 @@ def check_adamw_torch_parity[dt: DType](atol: Float64) raises:
 
         var h = g.op(OP.ADD, g.op(OP.DOT, x, w1), b1)
         h = g.op(OP.RMSNORM, h, norm_w)
-        h = GELU(g, h)
+        h = F.gelu(g, h)
         var out = g.op(OP.ADD, g.op(OP.DOT, h, w2), b2)
         g.out(out)
-        var loss = MSELoss(g, out, tgt)
+        var loss = MSELoss()(g, out, tgt)
         g.loss(loss)
         return g^
 
