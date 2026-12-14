@@ -16,7 +16,7 @@ from .layers.pool import MaxPool2d
 from .layers.swiglu import SwiGLU
 
 from .loss import MSELoss, CrossEntropyLoss
-from .optim import Adam, Optimizer
+from .optim import Adam, AdamW, Optimizer, SGD, clip_grad_norm
 from .activations import (
     GELU,
     LeakyReLU,
