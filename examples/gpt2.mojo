@@ -300,6 +300,7 @@ def build_gpt2_graph[
 
 
 comptime GPT2_124M = get_defined_int["GPT2_124M", 0]()
+comptime GPT2_SIZE = get_defined_int["GPT2_SIZE", 0]()
 comptime GPT2_SEQ_LEN = get_defined_int["GPT2_SEQ_LEN", 64]()
 
 
@@ -535,9 +536,11 @@ def _generate_streaming[
     )
 
 
-def run_pretrained_124m() raises:
+def run_pretrained[
+    n_layer: Int, n_head: Int, n_embd: Int, label: StaticString
+](default_dir: String) raises:
     var args = argv()
-    var model_dir = String("examples/data/gpt2")
+    var model_dir = default_dir
     var prompt_opt: Optional[String] = None
     var max_tokens = 32
     var temperature = 0.7
@@ -565,9 +568,9 @@ def run_pretrained_124m() raises:
             raise Error(
                 "Unknown or incomplete flag: "
                 + arg
-                + "\nUsage: mojo run -D GPT2_124M=1 -I . examples/gpt2.mojo"
-                " [model_dir] [--prompt TEXT] [--max-tokens N]"
-                " [--temperature F] [--top-k K]"
+                + "\nUsage: mojo run -D GPT2_SIZE=124|355|774|1558 -I ."
+                " examples/gpt2.mojo [model_dir] [--prompt TEXT]"
+                " [--max-tokens N] [--temperature F] [--top-k K]"
             )
 
     var weights_path = String(Path(model_dir) / "model.safetensors")
@@ -577,26 +580,29 @@ def run_pretrained_124m() raises:
     comptime SEQ_LEN = GPT2_SEQ_LEN
     comptime VOCAB_SIZE = 50257
     comptime MAX_POS = 1024
-    comptime N_LAYER = 12
-    comptime N_HEAD = 12
-    comptime N_EMBD = 768
 
-    print("Loading GPT-2 tokenizer from", model_dir, "...")
+    print("Loading GPT-2", label, "tokenizer from", model_dir, "...")
     var tokenizer = GPT2Tokenizer.load(vocab_path, merges_path)
 
-    print("Compiling & loading GPT-2 124M weights from", weights_path, "...")
+    print(
+        "Compiling & loading GPT-2",
+        label,
+        "weights from",
+        weights_path,
+        "...",
+    )
     comptime infer_g = build_gpt2_graph[
         1,
         SEQ_LEN,
         VOCAB_SIZE,
         MAX_POS,
-        N_LAYER,
-        N_HEAD,
-        N_EMBD,
+        n_layer,
+        n_head,
+        n_embd,
         False,
     ]()
     var model = nn.Model[infer_g](inference_only=True, allocate_grads=False)
-    var hf_names = gpt2_hf_name_map(materialize[infer_g](), N_LAYER)
+    var hf_names = gpt2_hf_name_map(materialize[infer_g](), n_layer)
     model.load_safetensors(weights_path, names=hf_names^, strict=True)
     model.eval()
 
@@ -612,7 +618,11 @@ def run_pretrained_124m() raises:
             rng_state,
         )
     else:
-        print("GPT-2 124M ready! Type a prompt (empty line or 'quit' to exit).")
+        print(
+            "GPT-2",
+            label,
+            "ready! Type a prompt (empty line or 'quit' to exit).",
+        )
         while True:
             var line: String
             try:
@@ -633,7 +643,16 @@ def run_pretrained_124m() raises:
 
 
 def main() raises:
-    comptime if GPT2_124M == 1:
-        run_pretrained_124m()
+    comptime effective_size = 124 if (
+        GPT2_124M == 1 and GPT2_SIZE == 0
+    ) else GPT2_SIZE
+    comptime if effective_size == 124:
+        run_pretrained[12, 12, 768, "124M"]("examples/data/gpt2")
+    elif effective_size == 355:
+        run_pretrained[24, 16, 1024, "355M"]("examples/data/gpt2-medium")
+    elif effective_size == 774:
+        run_pretrained[36, 20, 1280, "774M"]("examples/data/gpt2-large")
+    elif effective_size == 1558:
+        run_pretrained[48, 25, 1600, "1.5B"]("examples/data/gpt2-xl")
     else:
         run_demo()
