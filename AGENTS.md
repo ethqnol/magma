@@ -140,11 +140,13 @@ Write tests that actively try to break the implementation rather than repeating 
 ## 8. Verification & Pre-PR Commands
 
 ```bash
-pixi run format            # Auto-format all Mojo files under magma/, tests/, and examples/
-pixi run format-check      # Verify Mojo formatting without modifying files (mblack -l 80)
+pixi run format            # Auto-format Mojo and Python files under magma/, tests/, examples/, scripts/
+pixi run format-check      # Verify Mojo & Python formatting with diffs (mblack -l 80 --check --diff)
+pixi run install-hooks     # Enable local Git pre-commit formatting hook (.githooks/pre-commit)
 pixi run test-mojo         # Run all pure-Mojo test suites under tests/mojo/
 pixi run test-python       # Run all PyTorch/NumPy parity test suites under tests/python/
 pixi run test              # Run full test suite (test-mojo + test-python)
+pixi run check             # Run format-check + full test suite
 pixi run example-housing   # Run Boston Housing linear regression example
 pixi run example-sin       # Run sine function approximation example
 pixi run example-mnist     # Run MNIST CNN training example on mnist_test_small.csv

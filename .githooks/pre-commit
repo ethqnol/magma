@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Check formatting of staged Mojo and Python files before committing.
+# Enable once per clone with: pixi run install-hooks
+
+staged_files=()
+while IFS= read -r -d '' file; do
+  case "$file" in
+    magma/*.mojo|tests/*.mojo|examples/*.mojo|scripts/*.mojo|\
+    magma/*.py|tests/*.py|examples/*.py|scripts/*.py)
+      staged_files+=("$file")
+      ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+if [ ${#staged_files[@]} -eq 0 ]; then
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+if [ -x "$repo_root/.pixi/envs/default/bin/mblack" ]; then
+  mblack_cmd=("$repo_root/.pixi/envs/default/bin/mblack")
+elif command -v pixi >/dev/null 2>&1; then
+  mblack_cmd=(pixi run mblack)
+else
+  echo "error: could not find mblack or pixi; run 'pixi install' first." >&2
+  exit 1
+fi
+
+if ! "${mblack_cmd[@]}" -l 80 --check --diff "${staged_files[@]}"; then
+  echo "" >&2
+  echo "Formatting check failed. Fix with:" >&2
+  echo "  pixi run format" >&2
+  exit 1
+fi
