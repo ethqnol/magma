@@ -1,6 +1,6 @@
 from std.testing import TestSuite, assert_equal, assert_true
 
-from magma.utils.bpe import (
+from examples.gpt2_bpe import (
     GPT2Tokenizer,
     _build_byte_decoder,
     _build_byte_encoder,

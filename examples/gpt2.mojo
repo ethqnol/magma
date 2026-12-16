@@ -10,7 +10,7 @@ import magma.nn.functional as F
 from magma import Graph, OP, Symbol, Tensor, TensorShape
 from magma.autograd.attributes import Attribute, AttributeVector
 from magma.nn import Module, WarmupCosineLR, optim
-from magma.utils.bpe import GPT2Tokenizer
+from examples.gpt2_bpe import GPT2Tokenizer
 
 
 struct GPT2Attention(Copyable, Module, Movable):
