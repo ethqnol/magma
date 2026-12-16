@@ -480,7 +480,6 @@ def _generate_streaming[
     for t in range(seq_len):
         ctx_pos[t] = Int32(t)
 
-    print(prompt, end="", flush=True)
     var pending = List[UInt8]()
     var produced = 0
     var t0 = now()
