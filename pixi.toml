@@ -20,6 +20,7 @@ example-mnist = { cmd = "mojo run -I . examples/mnist.mojo" }
 example-mnist-load = { cmd = "mojo run -I . examples/mnist_load_model.mojo" }
 example-transformer = { cmd = "mojo run -I . examples/tiny_gpt.mojo" }
 example-gpt2 = { cmd = "mojo run -I . examples/gpt2.mojo" }
+example-gpt2-124m = { cmd = "mojo run -D GPT2_124M=1 -I . examples/gpt2.mojo examples/data/gpt2" }
 docs-gen = { cmd = "python scripts/gen_docs.py" }
 docs-build = { cmd = "npm --prefix docs run build", depends-on = ["docs-gen"] }
 docs-serve = { cmd = "npm --prefix docs run start", depends-on = ["docs-gen"] }

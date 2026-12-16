@@ -1,5 +1,6 @@
 from std.memory import bitcast
 
+from .bpe import GPT2Tokenizer
 from .safetensors import SafeTensorMeta, SafeTensorsFile, SafeTensorsWriter
 
 

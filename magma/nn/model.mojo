@@ -76,7 +76,12 @@ struct Model[
     var _last_forward_training: Bool
     var rng_state: UInt64
 
-    def __init__(out self, inference_only: Bool = False, seed: UInt64 = 42):
+    def __init__(
+        out self,
+        inference_only: Bool = False,
+        seed: UInt64 = 42,
+        allocate_grads: Bool = True,
+    ):
         self.parameters = Parameters()
         self.training = True
         self._last_forward_training = True
@@ -88,7 +93,8 @@ struct Model[
             self.perf_metrics = PerfMetrics()
 
         self.allocate_tensor_memory()
-        self.allocate_grad_memory()
+        if allocate_grads:
+            self.allocate_grad_memory()
 
         if not inference_only and not Self.g.loss_out:
             print(

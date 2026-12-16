@@ -1,5 +1,6 @@
 from std.math import exp
 from std.os import remove
+from std.pathlib import Path
 from std.sys import argv
 from std.sys.defines import get_defined_int
 from std.time import monotonic as now
@@ -9,6 +10,7 @@ import magma.nn.functional as F
 from magma import Graph, OP, Symbol, Tensor, TensorShape
 from magma.autograd.attributes import Attribute, AttributeVector
 from magma.nn import Module, WarmupCosineLR, optim
+from magma.utils.bpe import GPT2Tokenizer
 
 
 struct GPT2Attention(Copyable, Module, Movable):
@@ -298,6 +300,7 @@ def build_gpt2_graph[
 
 
 comptime GPT2_124M = get_defined_int["GPT2_124M", 0]()
+comptime GPT2_SEQ_LEN = get_defined_int["GPT2_SEQ_LEN", 64]()
 
 
 def run_demo() raises:
@@ -412,7 +415,9 @@ def run_demo() raises:
     model.save_safetensors(ckpt_path, names=train_names^)
 
     # Reload into a standalone inference-only Model via safetensors.
-    var infer_model = nn.Model[infer_g](inference_only=True)
+    var infer_model = nn.Model[infer_g](
+        inference_only=True, allocate_grads=False
+    )
     var infer_names = gpt2_hf_name_map(materialize[infer_g](), N_LAYER)
     infer_model.load_safetensors(ckpt_path, names=infer_names^, strict=True)
     infer_model.eval()
@@ -454,22 +459,132 @@ def run_demo() raises:
     print("Generated:", String(unsafe_from_utf8=Span(out_bytes)))
 
 
+def _generate_streaming[
+    g: Graph, seq_len: Int, vocab_size: Int
+](
+    mut model: nn.Model[g],
+    tokenizer: GPT2Tokenizer,
+    prompt: String,
+    max_tokens: Int,
+    temperature: Float64,
+    top_k: Int,
+    mut rng_state: UInt64,
+):
+    var gen_ids = tokenizer.encode(prompt)
+    if len(gen_ids) == 0 and tokenizer.eos_token_id >= 0:
+        gen_ids.append(tokenizer.eos_token_id)
+
+    var ctx_tok = Tensor[DType.int32](1, seq_len)
+    var ctx_pos = Tensor[DType.int32](1, seq_len)
+    for t in range(seq_len):
+        ctx_pos[t] = Int32(t)
+
+    print(prompt, end="", flush=True)
+    var pending = List[UInt8]()
+    var produced = 0
+    var t0 = now()
+
+    for _ in range(max_tokens):
+        var start_pos = max(0, len(gen_ids) - seq_len)
+        var active_len = len(gen_ids) - start_pos
+        for t in range(seq_len):
+            ctx_tok[t] = gen_ids[start_pos + t] if t < active_len else 0
+
+        var logits = model.inference(ctx_tok, ctx_pos)[0].copy()
+        var next_id: Int32
+        if temperature <= 0.0:
+            next_id = argmax_next_token(logits, active_len - 1, vocab_size)
+        else:
+            next_id = sample_top_k(
+                logits,
+                active_len - 1,
+                vocab_size,
+                temperature,
+                top_k,
+                rng_state,
+            )
+
+        if next_id == tokenizer.eos_token_id:
+            break
+        gen_ids.append(next_id)
+        produced += 1
+
+        var tok_bytes = tokenizer.decode_token_bytes(next_id)
+        if len(tok_bytes) > 0:
+            pending.extend(Span(tok_bytes))
+            try:
+                var piece = String(from_utf8=Span(pending))
+                print(piece, end="", flush=True)
+                pending.clear()
+            except:
+                pass
+
+    if len(pending) > 0:
+        print(String(unsafe_from_utf8=Span(pending)), end="", flush=True)
+
+    var elapsed = Float64(now() - t0) / 1e9
+    var tok_per_s = Float64(produced) / elapsed if elapsed > 0.0 else 0.0
+    print(
+        "\n["
+        + String(produced)
+        + " tokens in "
+        + String(elapsed)
+        + "s, "
+        + String(tok_per_s)
+        + " tok/s]"
+    )
+
+
 def run_pretrained_124m() raises:
     var args = argv()
-    if len(args) < 2:
-        raise Error(
-            "Usage: mojo run -D GPT2_124M=1 -I . examples/gpt2.mojo"
-            " <path/to/model.safetensors>"
-        )
-    var ckpt_path = String(args[1])
+    var model_dir = String("examples/data/gpt2")
+    var prompt_opt: Optional[String] = None
+    var max_tokens = 32
+    var temperature = 0.7
+    var top_k = 40
 
-    comptime SEQ_LEN = 32
+    var i = 1
+    while i < len(args):
+        var arg = String(args[i])
+        if arg == "--prompt" and i + 1 < len(args):
+            prompt_opt = String(args[i + 1])
+            i += 2
+        elif arg == "--max-tokens" and i + 1 < len(args):
+            max_tokens = Int(String(args[i + 1]))
+            i += 2
+        elif arg == "--temperature" and i + 1 < len(args):
+            temperature = Float64(String(args[i + 1]))
+            i += 2
+        elif arg == "--top-k" and i + 1 < len(args):
+            top_k = Int(String(args[i + 1]))
+            i += 2
+        elif not arg.startswith("-"):
+            model_dir = arg
+            i += 1
+        else:
+            raise Error(
+                "Unknown or incomplete flag: "
+                + arg
+                + "\nUsage: mojo run -D GPT2_124M=1 -I . examples/gpt2.mojo"
+                " [model_dir] [--prompt TEXT] [--max-tokens N]"
+                " [--temperature F] [--top-k K]"
+            )
+
+    var weights_path = String(Path(model_dir) / "model.safetensors")
+    var vocab_path = String(Path(model_dir) / "vocab.json")
+    var merges_path = String(Path(model_dir) / "merges.txt")
+
+    comptime SEQ_LEN = GPT2_SEQ_LEN
     comptime VOCAB_SIZE = 50257
     comptime MAX_POS = 1024
     comptime N_LAYER = 12
     comptime N_HEAD = 12
     comptime N_EMBD = 768
 
+    print("Loading GPT-2 tokenizer from", model_dir, "...")
+    var tokenizer = GPT2Tokenizer.load(vocab_path, merges_path)
+
+    print("Compiling & loading GPT-2 124M weights from", weights_path, "...")
     comptime infer_g = build_gpt2_graph[
         1,
         SEQ_LEN,
@@ -480,28 +595,41 @@ def run_pretrained_124m() raises:
         N_EMBD,
         False,
     ]()
-    var model = nn.Model[infer_g](inference_only=True)
+    var model = nn.Model[infer_g](inference_only=True, allocate_grads=False)
     var hf_names = gpt2_hf_name_map(materialize[infer_g](), N_LAYER)
-    model.load_safetensors(ckpt_path, names=hf_names^, strict=True)
+    model.load_safetensors(weights_path, names=hf_names^, strict=True)
     model.eval()
 
-    # Prompt token IDs for "Hello, I'm a language model" in GPT-2 BPE.
-    var gen_ids: List[Int32] = [15496, 11, 314, 1101, 257, 3303, 2746]
-    var ctx_tok = Tensor[DType.int32](1, SEQ_LEN)
-    var ctx_pos = Tensor[DType.int32](1, SEQ_LEN)
-    for t in range(SEQ_LEN):
-        ctx_pos[t] = Int32(t)
-
-    for _ in range(16):
-        var active_len = len(gen_ids)
-        if active_len >= SEQ_LEN:
-            break
-        for t in range(SEQ_LEN):
-            ctx_tok[t] = gen_ids[t] if t < active_len else 0
-        var logits = model.inference(ctx_tok, ctx_pos)[0].copy()
-        gen_ids.append(argmax_next_token(logits, active_len - 1, VOCAB_SIZE))
-
-    print("Generated GPT-2 token IDs:", String(gen_ids))
+    var rng_state: UInt64 = 1337
+    if prompt_opt:
+        _generate_streaming[infer_g, SEQ_LEN, VOCAB_SIZE](
+            model,
+            tokenizer,
+            prompt_opt.value(),
+            max_tokens,
+            temperature,
+            top_k,
+            rng_state,
+        )
+    else:
+        print("GPT-2 124M ready! Type a prompt (empty line or 'quit' to exit).")
+        while True:
+            var line: String
+            try:
+                line = input("\nPrompt> ")
+            except:
+                break
+            if line.byte_length() == 0 or line == "quit" or line == "exit":
+                break
+            _generate_streaming[infer_g, SEQ_LEN, VOCAB_SIZE](
+                model,
+                tokenizer,
+                line,
+                max_tokens,
+                temperature,
+                top_k,
+                rng_state,
+            )
 
 
 def main() raises:
