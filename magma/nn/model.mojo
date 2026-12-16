@@ -23,6 +23,7 @@ from magma.autograd.ops import (
 from magma.utils.collection import Collection
 from magma.utils.onnx_utils import export_onnx_model, load_onnx_model
 from magma.utils.perf_utils import PerfMetrics
+from magma.utils.safetensors import SafeTensorsFile, SafeTensorsWriter
 from magma.utils.tensorutils import fill
 
 from .initializers import initialize_tensor
@@ -75,7 +76,12 @@ struct Model[
     var _last_forward_training: Bool
     var rng_state: UInt64
 
-    def __init__(out self, inference_only: Bool = False, seed: UInt64 = 42):
+    def __init__(
+        out self,
+        inference_only: Bool = False,
+        seed: UInt64 = 42,
+        allocate_grads: Bool = True,
+    ):
         self.parameters = Parameters()
         self.training = True
         self._last_forward_training = True
@@ -87,7 +93,8 @@ struct Model[
             self.perf_metrics = PerfMetrics()
 
         self.allocate_tensor_memory()
-        self.allocate_grad_memory()
+        if allocate_grads:
+            self.allocate_grad_memory()
 
         if not inference_only and not Self.g.loss_out:
             print(
@@ -752,6 +759,74 @@ struct Model[
         self.perf_metrics.print_forward_perf_metrics(time_format, print_shape)
         self.perf_metrics.print_backward_perf_metrics(time_format, print_shape)
 
+    def save_safetensors(
+        self,
+        path: String,
+        names: Optional[Dict[UInt32, String]] = None,
+        metadata: Optional[Dict[String, String]] = None,
+    ) raises:
+        """Save model parameters to a `.safetensors` checkpoint file."""
+        var g_rt = materialize[Self.g]()
+        var writer: SafeTensorsWriter
+        if metadata:
+            writer = SafeTensorsWriter(metadata.value().copy())
+        else:
+            writer = SafeTensorsWriter()
+        for i in range(len(g_rt.params)):
+            var sym = g_rt.params.symbols[i]
+            var key: String
+            if names:
+                var name_opt = names.value().get(sym.name)
+                if not name_opt:
+                    continue
+                key = name_opt.value()
+            else:
+                if not sym.trainable:
+                    continue
+                key = "param_" + String(sym.name)
+            writer.add_raw(
+                key,
+                sym.dtype,
+                sym.shape,
+                self.parameters.tensors.raw_bytes_ptr(sym),
+                self.parameters.tensors.slot_nbytes(sym),
+            )
+        writer.save(path)
+
+    def load_safetensors(
+        mut self,
+        path: String,
+        names: Optional[Dict[UInt32, String]] = None,
+        strict: Bool = True,
+    ) raises:
+        """Load model parameters from a `.safetensors` checkpoint file."""
+        var g_rt = materialize[Self.g]()
+        var sf = SafeTensorsFile.load(path)
+        for i in range(len(g_rt.params)):
+            var sym = g_rt.params.symbols[i]
+            var key: String
+            if names:
+                var name_opt = names.value().get(sym.name)
+                if not name_opt:
+                    continue
+                key = name_opt.value()
+            else:
+                if not sym.trainable:
+                    continue
+                key = "param_" + String(sym.name)
+            if not sf.contains(key):
+                if strict:
+                    raise Error("Missing tensor in safetensors file: " + key)
+                continue
+            var meta = sf.meta(key)
+            self.parameters.tensors.copy_raw_bytes_in(
+                sym,
+                sf.raw_ptr(key),
+                meta.nbytes(),
+                meta.dtype,
+                meta.tensor_shape(),
+            )
+
     def load_model_data(mut self, model_path: String):
         var path = Path(model_path)
         print("Loading model data from:", path)
@@ -761,6 +836,8 @@ struct Model[
                 load_onnx_model(
                     model_path, self.parameters, materialize[Self.g]()
                 )
+            elif path.suffix() == ".safetensors":
+                self.load_safetensors(model_path)
             else:
                 print("Model file format not supported:", path.suffix())
         except e:
@@ -775,6 +852,8 @@ struct Model[
                 export_onnx_model(
                     model_path, self.parameters, materialize[Self.g]()
                 )
+            elif path.suffix() == ".safetensors":
+                self.save_safetensors(model_path)
             else:
                 print("Model file format not supported:", path.suffix())
         except e:

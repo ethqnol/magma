@@ -218,7 +218,7 @@ For detailed milestones (`v0.2.0`–`v0.4.0+`), file-level deliverables, scope t
 - [x] Per-parameter `weight_decay` flag on `Symbol` and `Graph.param`
 - [x] `AdamW` (decoupled weight decay using `Symbol.weight_decay`) and `SGD` with momentum
 - [x] Learning rate schedulers (cosine annealing, linear warmup) and global gradient norm clipping
-- [ ] Native checkpoint serialization (`safetensors` / binary weight snapshots) without Python dependencies
+- [x] Native checkpoint serialization (`safetensors` / binary weight snapshots) without Python dependencies
 
 ### Ecosystem & Tooling
 - [x] Cross-platform Pixi workspace (`linux-64`, `osx-arm64`) and GitHub Actions CI
