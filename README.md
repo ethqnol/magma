@@ -140,11 +140,13 @@ pixi run python examples/mnist.py
 Format and run the test suite (runs suites in parallel via `scripts/run_tests.mojo`):
 
 ```bash
-pixi run format              # Auto-format Mojo files
-pixi run format-check        # Verify formatting without modifying files
+pixi run format              # Auto-format Mojo and Python files (80-char line length)
+pixi run format-check        # Verify Mojo & Python formatting with diffs (CI check)
+pixi run install-hooks       # Enable local Git pre-commit formatting hook
 pixi run test                # Run full test suite in parallel (Mojo + Python parity)
 pixi run test-mojo           # Pure-Mojo unit tests
 pixi run test-python         # PyTorch / NumPy parity tests
+pixi run check               # Run format-check + full test suite
 
 # Optional worker concurrency flags:
 mojo run scripts/run_tests.mojo -j 4
@@ -189,6 +191,8 @@ tests/
 
 ## Roadmap
 
+For detailed milestones (`v0.2.0`–`v0.4.0+`), file-level deliverables, scope tags, and acceptance criteria for contributors, see **[`ROADMAP.md`](./ROADMAP.md)**.
+
 ### Core Engine & Performance
 - [x] Full Mojo 1.x syntax, ownership, and standard library migration
 - [x] $O(1)$ `Collection` symbol index lookup (`index_map`)
@@ -229,7 +233,7 @@ tests/
 
 ## Contributing
 
-See [`AGENTS.md`](./AGENTS.md) for architecture conventions, Mojo 1.x coding standards, testing expectations, and commit guidelines.
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for contributor setup, formatting rules (`pixi run format`, `.githooks/pre-commit`), and PR checklists, [`ROADMAP.md`](./ROADMAP.md) for open milestones, and [`AGENTS.md`](./AGENTS.md) for Mojo 1.x coding standards and architecture conventions.
 
 ---
 

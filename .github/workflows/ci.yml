@@ -23,7 +23,7 @@ jobs:
         with:
           cache: true
 
-      - name: Check Mojo formatting
+      - name: Check Mojo & Python formatting
         if: matrix.os == 'ubuntu-latest'
         run: pixi run format-check
 

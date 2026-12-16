@@ -70,7 +70,14 @@ def is_public_name(name: str) -> bool:
     if name in SKIP_DUNDERS:
         return False
     if name.startswith("__") and name.endswith("__"):
-        return name in {"__init__", "__getitem__", "__setitem__", "__len__", "__eq__", "__ne__"}
+        return name in {
+            "__init__",
+            "__getitem__",
+            "__setitem__",
+            "__len__",
+            "__eq__",
+            "__ne__",
+        }
     return not name.startswith("_")
 
 
@@ -119,7 +126,9 @@ def escape_table_cell(text: str) -> str:
     """Make text safe inside a single Markdown table cell."""
     if not text:
         return "—"
-    single = " ".join(line.strip() for line in text.splitlines() if line.strip())
+    single = " ".join(
+        line.strip() for line in text.splitlines() if line.strip()
+    )
     single = single.replace("|", r"\|")
     return escape_mdx_text(single)
 
@@ -221,17 +230,22 @@ def format_default(val: Any) -> str:
     return f"`{s}`"
 
 
-def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool = False) -> list[str]:
+def render_params_table(
+    items: list[dict[str, Any]], heading: str, is_args: bool = False
+) -> list[str]:
     """Render a Parameters or Arguments Markdown table."""
     filtered = [
-        item for item in items
-        if not (is_args and item.get("name") == "self")
+        item for item in items if not (is_args and item.get("name") == "self")
     ]
     if not filtered:
         return []
 
-    has_defaults = any(item.get("default") not in (None, "") for item in filtered)
-    has_descs = any((item.get("description") or "").strip() for item in filtered)
+    has_defaults = any(
+        item.get("default") not in (None, "") for item in filtered
+    )
+    has_descs = any(
+        (item.get("description") or "").strip() for item in filtered
+    )
 
     lines: list[str] = [f"**{heading}**", ""]
     cols = ["Name", "Type"]
@@ -247,9 +261,9 @@ def render_params_table(items: list[dict[str, Any]], heading: str, is_args: bool
         conv = item.get("convention", "") if is_args else ""
         typ = clean_type_str(item.get("type", ""))
         type_str = (
-            f"`{conv} {typ}`"
-            if conv and conv not in ("imm", "read") and typ
-            else (f"`{typ}`" if typ else "—")
+            f"`{conv} {typ}`" if conv
+            and conv not in ("imm", "read")
+            and typ else (f"`{typ}`" if typ else "—")
         )
         row = [name, type_str]
         if has_defaults:
@@ -282,9 +296,17 @@ def render_function(func: dict[str, Any], heading_level: int = 3) -> list[str]:
         if sig:
             lines.extend(["```mojo", sig, "```", ""])
 
-        lines.extend(render_doc_body(ov.get("summary", ""), ov.get("description", "")))
-        lines.extend(render_params_table(ov.get("parameters", []), "Parameters", is_args=False))
-        lines.extend(render_params_table(ov.get("args", []), "Arguments", is_args=True))
+        lines.extend(
+            render_doc_body(ov.get("summary", ""), ov.get("description", ""))
+        )
+        lines.extend(
+            render_params_table(
+                ov.get("parameters", []), "Parameters", is_args=False
+            )
+        )
+        lines.extend(
+            render_params_table(ov.get("args", []), "Arguments", is_args=True)
+        )
 
         ret = ov.get("returns")
         if isinstance(ret, dict) and (ret.get("type") or ret.get("doc")):
@@ -322,13 +344,22 @@ def render_struct_or_trait(item: dict[str, Any], kind_label: str) -> list[str]:
     if sig:
         lines.extend(["```mojo", sig, "```", ""])
 
-    lines.extend(render_doc_body(item.get("summary", ""), item.get("description", "")))
-    lines.extend(render_params_table(item.get("parameters", []), "Parameters", is_args=False))
+    lines.extend(
+        render_doc_body(item.get("summary", ""), item.get("description", ""))
+    )
+    lines.extend(
+        render_params_table(
+            item.get("parameters", []), "Parameters", is_args=False
+        )
+    )
 
-    fields = [f for f in item.get("fields", []) if is_public_name(f.get("name", ""))]
+    fields = [
+        f for f in item.get("fields", []) if is_public_name(f.get("name", ""))
+    ]
     if fields:
         has_fdesc = any(
-            (f.get("summary") or f.get("description") or "").strip() for f in fields
+            (f.get("summary") or f.get("description") or "").strip()
+            for f in fields
         )
         lines.append("### Fields")
         lines.append("")
@@ -353,7 +384,9 @@ def render_struct_or_trait(item: dict[str, Any], kind_label: str) -> list[str]:
                 lines.append(f"| {fname} | {ftype_str} |")
         lines.append("")
 
-    aliases = [a for a in item.get("aliases", []) if is_public_name(a.get("name", ""))]
+    aliases = [
+        a for a in item.get("aliases", []) if is_public_name(a.get("name", ""))
+    ]
     if aliases:
         lines.append("**Comptime Aliases**")
         lines.append("")
@@ -362,11 +395,17 @@ def render_struct_or_trait(item: dict[str, Any], kind_label: str) -> list[str]:
         for alias in aliases:
             aname = f"`{alias.get('name', '')}`"
             aval = f"`{alias.get('value', '')}`" if alias.get("value") else "—"
-            adesc = escape_table_cell(alias.get("summary") or alias.get("description") or "")
+            adesc = escape_table_cell(
+                alias.get("summary") or alias.get("description") or ""
+            )
             lines.append(f"| {aname} | {aval} | {adesc} |")
         lines.append("")
 
-    methods = [m for m in item.get("functions", []) if is_public_name(m.get("name", ""))]
+    methods = [
+        m
+        for m in item.get("functions", [])
+        if is_public_name(m.get("name", ""))
+    ]
     if methods:
         lines.append("### Methods")
         lines.append("")
@@ -376,7 +415,9 @@ def render_struct_or_trait(item: dict[str, Any], kind_label: str) -> list[str]:
     return lines
 
 
-def render_module_markdown(mod: dict[str, Any], qual_name: str, sidebar_label: str) -> str:
+def render_module_markdown(
+    mod: dict[str, Any], qual_name: str, sidebar_label: str
+) -> str:
     """Render a single Mojo module into a Docusaurus Markdown page."""
     lines: list[str] = [
         "---",
@@ -388,12 +429,22 @@ def render_module_markdown(mod: dict[str, Any], qual_name: str, sidebar_label: s
         "",
     ]
 
-    lines.extend(render_doc_body(mod.get("summary", ""), mod.get("description", "")))
+    lines.extend(
+        render_doc_body(mod.get("summary", ""), mod.get("description", ""))
+    )
 
-    traits = [t for t in mod.get("traits", []) if is_public_name(t.get("name", ""))]
-    structs = [s for s in mod.get("structs", []) if is_public_name(s.get("name", ""))]
-    functions = [f for f in mod.get("functions", []) if is_public_name(f.get("name", ""))]
-    aliases = [a for a in mod.get("aliases", []) if is_public_name(a.get("name", ""))]
+    traits = [
+        t for t in mod.get("traits", []) if is_public_name(t.get("name", ""))
+    ]
+    structs = [
+        s for s in mod.get("structs", []) if is_public_name(s.get("name", ""))
+    ]
+    functions = [
+        f for f in mod.get("functions", []) if is_public_name(f.get("name", ""))
+    ]
+    aliases = [
+        a for a in mod.get("aliases", []) if is_public_name(a.get("name", ""))
+    ]
 
     if aliases:
         lines.append("## Comptime Constants & Aliases")
@@ -403,7 +454,9 @@ def render_module_markdown(mod: dict[str, Any], qual_name: str, sidebar_label: s
         for alias in aliases:
             aname = f"`{alias.get('name', '')}`"
             aval = f"`{alias.get('value', '')}`" if alias.get("value") else "—"
-            adesc = escape_table_cell(alias.get("summary") or alias.get("description") or "")
+            adesc = escape_table_cell(
+                alias.get("summary") or alias.get("description") or ""
+            )
             lines.append(f"| {aname} | {aval} | {adesc} |")
         lines.append("")
 
@@ -429,10 +482,14 @@ def write_category_json(directory: Path, label: str, position: int) -> None:
         "position": position,
         "link": {
             "type": "doc",
-            "id": "/".join(directory.relative_to(DEFAULT_OUT_DIR.parent).parts + ("index",)),
+            "id": "/".join(
+                directory.relative_to(DEFAULT_OUT_DIR.parent).parts + ("index",)
+            ),
         },
     }
-    (directory / "_category_.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    (directory / "_category_.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def generate_package(
@@ -482,7 +539,9 @@ def generate_package(
     index_lines.extend(render_doc_body(pkg_summary, pkg.get("description", "")))
     if init_mod:
         index_lines.extend(
-            render_doc_body(init_mod.get("summary", ""), init_mod.get("description", ""))
+            render_doc_body(
+                init_mod.get("summary", ""), init_mod.get("description", "")
+            )
         )
 
     if subpackages:
@@ -491,7 +550,9 @@ def generate_package(
         sorted_subs = sorted(
             subpackages,
             key=lambda p: (
-                PACKAGE_ORDER.get(f"{qual_name}.{p.get('name', '')}", (50, "", True, ""))[0],
+                PACKAGE_ORDER.get(
+                    f"{qual_name}.{p.get('name', '')}", (50, "", True, "")
+                )[0],
                 p.get("name", ""),
             ),
         )
@@ -499,7 +560,9 @@ def generate_package(
             sname = sub.get("name", "")
             sub_qual = f"{qual_name}.{sname}"
             fallback = PACKAGE_ORDER.get(sub_qual, (50, sname, True, ""))[3]
-            ssum = escape_mdx_text((sub.get("summary") or "").strip() or fallback)
+            ssum = escape_mdx_text(
+                (sub.get("summary") or "").strip() or fallback
+            )
             suffix = f" — {ssum}" if ssum else ""
             index_lines.append(f"- [`{sub_qual}`](./{sname}/index.md){suffix}")
         index_lines.append("")
@@ -516,7 +579,11 @@ def generate_package(
         index_lines.append("")
 
     if init_mod:
-        aliases = [a for a in init_mod.get("aliases", []) if is_public_name(a.get("name", ""))]
+        aliases = [
+            a
+            for a in init_mod.get("aliases", [])
+            if is_public_name(a.get("name", ""))
+        ]
         if aliases:
             index_lines.append("## Package Constants & Aliases")
             index_lines.append("")
@@ -524,19 +591,29 @@ def generate_package(
             index_lines.append("| :--- | :--- | :--- |")
             for alias in aliases:
                 aname = f"`{alias.get('name', '')}`"
-                aval = f"`{alias.get('value', '')}`" if alias.get("value") else "—"
-                adesc = escape_table_cell(alias.get("summary") or alias.get("description") or "")
+                aval = f"`{alias.get('value', '')}`" if alias.get(
+                    "value"
+                ) else "—"
+                adesc = escape_table_cell(
+                    alias.get("summary") or alias.get("description") or ""
+                )
                 index_lines.append(f"| {aname} | {aval} | {adesc} |")
             index_lines.append("")
 
-        funcs = [f for f in init_mod.get("functions", []) if is_public_name(f.get("name", ""))]
+        funcs = [
+            f
+            for f in init_mod.get("functions", [])
+            if is_public_name(f.get("name", ""))
+        ]
         if funcs:
             index_lines.append("## Package Functions")
             index_lines.append("")
             for func in funcs:
                 index_lines.extend(render_function(func, heading_level=3))
 
-    (out_dir / "index.md").write_text("\n".join(index_lines).rstrip() + "\n", encoding="utf-8")
+    (out_dir / "index.md").write_text(
+        "\n".join(index_lines).rstrip() + "\n", encoding="utf-8"
+    )
     count = 1
 
     for mod in sorted(regular_mods, key=lambda m: m.get("name", "")):
@@ -546,7 +623,9 @@ def generate_package(
         (out_dir / fname).write_text(md, encoding="utf-8")
         count += 1
 
-    for idx, sub in enumerate(sorted(subpackages, key=lambda p: p.get("name", "")), start=1):
+    for idx, sub in enumerate(
+        sorted(subpackages, key=lambda p: p.get("name", "")), start=1
+    ):
         count += generate_package(
             sub,
             out_dir / sub.get("name", ""),
@@ -569,7 +648,9 @@ def run_mojo_doc(package_path: Path) -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate Docusaurus API docs from mojo doc.")
+    parser = argparse.ArgumentParser(
+        description="Generate Docusaurus API docs from mojo doc."
+    )
     parser.add_argument(
         "--input-json",
         type=Path,
