@@ -1,4 +1,5 @@
 from max.algorithm import parallelize
+from std.algorithm.functional import vectorize
 from std.math import sqrt
 from std.os import abort
 
@@ -8,6 +9,7 @@ from magma import (
     PARALLEL_ELEM_THRESHOLD,
     TensorShape,
     accum_dtype,
+    nelts_of,
 )
 from magma.autograd.attributes import Attribute, AttributeVector
 
@@ -21,17 +23,44 @@ def _row_mean_rstd[
     d_dim: Int,
     eps: Scalar[acc_dt],
 ) -> Tuple[Scalar[acc_dt], Scalar[acc_dt]] where acc_dt.is_floating_point():
+    comptime width = nelts_of[dt]()
     var inv_d = Scalar[acc_dt](1.0 / Float64(d_dim))
-    var mean = Scalar[acc_dt](0.0)
-    for d in range(d_dim):
-        mean += x_ptr[unsafe_offset=base + d].cast[acc_dt]()
-    mean *= inv_d
 
-    var var_sum = Scalar[acc_dt](0.0)
-    for d in range(d_dim):
-        var diff = x_ptr[unsafe_offset=base + d].cast[acc_dt]() - mean
-        var_sum += diff * diff
-    var rstd = Scalar[acc_dt](1.0) / sqrt(var_sum * inv_d + eps)
+    var sum_v = SIMD[acc_dt, width](0.0)
+    var sum_t = Scalar[acc_dt](0.0)
+
+    def mean_step[w: Int](d: Int) {mut sum_v, mut sum_t, imm x_ptr, imm base}:
+        comptime if w == width:
+            sum_v += x_ptr.unsafe_load[width=width](base + d).cast[acc_dt]()
+        else:
+            sum_t += (
+                x_ptr.unsafe_load[width=w](base + d).cast[acc_dt]().reduce_add()
+            )
+
+    vectorize[width](d_dim, mean_step)
+    var mean = (sum_v.reduce_add() + sum_t) * inv_d
+
+    var var_v = SIMD[acc_dt, width](0.0)
+    var var_t = Scalar[acc_dt](0.0)
+
+    def var_step[
+        w: Int
+    ](d: Int) {mut var_v, mut var_t, imm x_ptr, imm base, imm mean}:
+        comptime if w == width:
+            var diff = (
+                x_ptr.unsafe_load[width=width](base + d).cast[acc_dt]() - mean
+            )
+            var_v = diff.fma(diff, var_v)
+        else:
+            var diff = (
+                x_ptr.unsafe_load[width=w](base + d).cast[acc_dt]() - mean
+            )
+            var_t += (diff * diff).reduce_add()
+
+    vectorize[width](d_dim, var_step)
+    var rstd = Scalar[acc_dt](1.0) / sqrt(
+        (var_v.reduce_add() + var_t) * inv_d + eps
+    )
     return (mean, rstd)
 
 
@@ -44,12 +73,22 @@ def _row_rrms[
     d_dim: Int,
     eps: Scalar[acc_dt],
 ) -> Scalar[acc_dt] where acc_dt.is_floating_point():
+    comptime width = nelts_of[dt]()
     var inv_d = Scalar[acc_dt](1.0 / Float64(d_dim))
-    var sq_sum = Scalar[acc_dt](0.0)
-    for d in range(d_dim):
-        var v = x_ptr[unsafe_offset=base + d].cast[acc_dt]()
-        sq_sum += v * v
-    return Scalar[acc_dt](1.0) / sqrt(sq_sum * inv_d + eps)
+
+    var sq_v = SIMD[acc_dt, width](0.0)
+    var sq_t = Scalar[acc_dt](0.0)
+
+    def sq_step[w: Int](d: Int) {mut sq_v, mut sq_t, imm x_ptr, imm base}:
+        comptime if w == width:
+            var v = x_ptr.unsafe_load[width=width](base + d).cast[acc_dt]()
+            sq_v = v.fma(v, sq_v)
+        else:
+            var v = x_ptr.unsafe_load[width=w](base + d).cast[acc_dt]()
+            sq_t += (v * v).reduce_add()
+
+    vectorize[width](d_dim, sq_step)
+    return Scalar[acc_dt](1.0) / sqrt((sq_v.reduce_add() + sq_t) * inv_d + eps)
 
 
 struct LAYERNORM:
@@ -90,6 +129,7 @@ struct LAYERNORM:
         comptime D = x_shape[x_shape.rank() - 1]
         comptime N = x_shape.num_elements() // D
         comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
 
         comptime if acc_dt.is_floating_point():
             var eps = (
@@ -109,15 +149,29 @@ struct LAYERNORM:
                 var stats = _row_mean_rstd[dt, acc_dt](x_ptr, base, D, eps)
                 var mean = stats[0]
                 var rstd = stats[1]
-                for d in range(D):
+
+                def norm_step[
+                    w_sz: Int
+                ](d: Int) {
+                    imm res_ptr,
+                    imm x_ptr,
+                    imm w_ptr,
+                    imm b_ptr,
+                    imm base,
+                    imm mean,
+                    imm rstd,
+                }:
                     var xhat = (
-                        x_ptr[unsafe_offset=base + d].cast[acc_dt]() - mean
+                        x_ptr.unsafe_load[width=w_sz](base + d).cast[acc_dt]()
+                        - mean
                     ) * rstd
-                    var y = (
-                        xhat * w_ptr[unsafe_offset=d].cast[acc_dt]()
-                        + b_ptr[unsafe_offset=d].cast[acc_dt]()
+                    var y = xhat.fma(
+                        w_ptr.unsafe_load[width=w_sz](d).cast[acc_dt](),
+                        b_ptr.unsafe_load[width=w_sz](d).cast[acc_dt](),
                     )
                     res_ptr.unsafe_store(base + d, y.cast[dt]())
+
+                vectorize[width](D, norm_step)
 
             comptime if (
                 x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
@@ -148,6 +202,7 @@ struct LAYERNORM:
         comptime D = x_shape[x_shape.rank() - 1]
         comptime N = x_shape.num_elements() // D
         comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
 
         comptime if acc_dt.is_floating_point():
             var eps = (
@@ -178,30 +233,96 @@ struct LAYERNORM:
                     var mean = stats[0]
                     var rstd = stats[1]
 
-                    var s1 = Scalar[acc_dt](0.0)
-                    var s2 = Scalar[acc_dt](0.0)
-                    for d in range(D):
-                        var xhat = (
-                            x_ptr[unsafe_offset=base + d].cast[acc_dt]() - mean
-                        ) * rstd
-                        var dy = (
-                            ug_ptr[unsafe_offset=base + d].cast[acc_dt]()
-                            * w_ptr[unsafe_offset=d].cast[acc_dt]()
-                        )
-                        s1 += dy
-                        s2 += dy * xhat
+                    var s1_v = SIMD[acc_dt, width](0.0)
+                    var s2_v = SIMD[acc_dt, width](0.0)
+                    var s1_t = Scalar[acc_dt](0.0)
+                    var s2_t = Scalar[acc_dt](0.0)
 
-                    for d in range(D):
+                    def reduce_step[
+                        w_sz: Int
+                    ](d: Int) {
+                        mut s1_v,
+                        mut s2_v,
+                        mut s1_t,
+                        mut s2_t,
+                        imm ug_ptr,
+                        imm x_ptr,
+                        imm w_ptr,
+                        imm base,
+                        imm mean,
+                        imm rstd,
+                    }:
+                        comptime if w_sz == width:
+                            var xhat = (
+                                x_ptr.unsafe_load[width=width](base + d).cast[
+                                    acc_dt
+                                ]()
+                                - mean
+                            ) * rstd
+                            var dy = (
+                                ug_ptr.unsafe_load[width=width](base + d).cast[
+                                    acc_dt
+                                ]()
+                                * w_ptr.unsafe_load[width=width](d).cast[
+                                    acc_dt
+                                ]()
+                            )
+                            s1_v += dy
+                            s2_v = dy.fma(xhat, s2_v)
+                        else:
+                            var xhat = (
+                                x_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                    acc_dt
+                                ]()
+                                - mean
+                            ) * rstd
+                            var dy = (
+                                ug_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                    acc_dt
+                                ]()
+                                * w_ptr.unsafe_load[width=w_sz](d).cast[
+                                    acc_dt
+                                ]()
+                            )
+                            s1_t += dy.reduce_add()
+                            s2_t += (dy * xhat).reduce_add()
+
+                    vectorize[width](D, reduce_step)
+                    var s1 = (s1_v.reduce_add() + s1_t) * inv_d
+                    var s2 = (s2_v.reduce_add() + s2_t) * inv_d
+
+                    def store_step[
+                        w_sz: Int
+                    ](d: Int) {
+                        imm ug_ptr,
+                        imm x_ptr,
+                        imm w_ptr,
+                        imm g_ptr,
+                        imm base,
+                        imm mean,
+                        imm rstd,
+                        imm s1,
+                        imm s2,
+                    }:
                         var xhat = (
-                            x_ptr[unsafe_offset=base + d].cast[acc_dt]() - mean
+                            x_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                acc_dt
+                            ]()
+                            - mean
                         ) * rstd
                         var dy = (
-                            ug_ptr[unsafe_offset=base + d].cast[acc_dt]()
-                            * w_ptr[unsafe_offset=d].cast[acc_dt]()
+                            ug_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                acc_dt
+                            ]()
+                            * w_ptr.unsafe_load[width=w_sz](d).cast[acc_dt]()
                         )
-                        var dx = rstd * (dy - (s1 + xhat * s2) * inv_d)
-                        var g_old = g_ptr[unsafe_offset=base + d].cast[acc_dt]()
+                        var dx = rstd * (dy - (s1 + xhat * s2))
+                        var g_old = g_ptr.unsafe_load[width=w_sz](
+                            base + d
+                        ).cast[acc_dt]()
                         g_ptr.unsafe_store(base + d, (g_old + dx).cast[dt]())
+
+                    vectorize[width](D, store_step)
 
                 comptime if (
                     x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
@@ -214,29 +335,83 @@ struct LAYERNORM:
                 var acc = List[Scalar[acc_dt]](
                     length=D, fill=Scalar[acc_dt](0.0)
                 )
+                var acc_ptr = acc.unsafe_ptr()
+                var ug_ptr = ug.data()
                 var x_ptr = x.data()
                 for n in range(N):
                     var base = n * D
                     var stats = _row_mean_rstd[dt, acc_dt](x_ptr, base, D, eps)
                     var mean = stats[0]
                     var rstd = stats[1]
-                    for d in range(D):
-                        var xhat = (x[base + d].cast[acc_dt]() - mean) * rstd
-                        acc[d] += ug[base + d].cast[acc_dt]() * xhat
-                for d in range(D):
-                    var g_old = grad[d].cast[acc_dt]()
-                    grad[d] = (g_old + acc[d]).cast[dt]()
+
+                    def dw_step[
+                        w_sz: Int
+                    ](d: Int) {
+                        imm acc_ptr,
+                        imm ug_ptr,
+                        imm x_ptr,
+                        imm base,
+                        imm mean,
+                        imm rstd,
+                    }:
+                        var xhat = (
+                            x_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                acc_dt
+                            ]()
+                            - mean
+                        ) * rstd
+                        var du = ug_ptr.unsafe_load[width=w_sz](base + d).cast[
+                            acc_dt
+                        ]()
+                        acc_ptr.unsafe_store(
+                            d,
+                            du.fma(xhat, acc_ptr.unsafe_load[width=w_sz](d)),
+                        )
+
+                    vectorize[width](D, dw_step)
+
+                var g_ptr = grad.data()
+
+                def flush_w[w_sz: Int](d: Int) {imm g_ptr, imm acc_ptr}:
+                    var g_old = g_ptr.unsafe_load[width=w_sz](d).cast[acc_dt]()
+                    g_ptr.unsafe_store(
+                        d,
+                        (g_old + acc_ptr.unsafe_load[width=w_sz](d)).cast[dt](),
+                    )
+
+                vectorize[width](D, flush_w)
             else:
                 var acc = List[Scalar[acc_dt]](
                     length=D, fill=Scalar[acc_dt](0.0)
                 )
+                var acc_ptr = acc.unsafe_ptr()
+                var ug_ptr = ug.data()
                 for n in range(N):
                     var base = n * D
-                    for d in range(D):
-                        acc[d] += ug[base + d].cast[acc_dt]()
-                for d in range(D):
-                    var g_old = grad[d].cast[acc_dt]()
-                    grad[d] = (g_old + acc[d]).cast[dt]()
+
+                    def db_step[
+                        w_sz: Int
+                    ](d: Int) {imm acc_ptr, imm ug_ptr, imm base}:
+                        acc_ptr.unsafe_store(
+                            d,
+                            acc_ptr.unsafe_load[width=w_sz](d)
+                            + ug_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                acc_dt
+                            ](),
+                        )
+
+                    vectorize[width](D, db_step)
+
+                var g_ptr = grad.data()
+
+                def flush_b[w_sz: Int](d: Int) {imm g_ptr, imm acc_ptr}:
+                    var g_old = g_ptr.unsafe_load[width=w_sz](d).cast[acc_dt]()
+                    g_ptr.unsafe_store(
+                        d,
+                        (g_old + acc_ptr.unsafe_load[width=w_sz](d)).cast[dt](),
+                    )
+
+                vectorize[width](D, flush_b)
 
 
 struct RMSNORM:
@@ -268,6 +443,7 @@ struct RMSNORM:
         comptime D = x_shape[x_shape.rank() - 1]
         comptime N = x_shape.num_elements() // D
         comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
 
         comptime if acc_dt.is_floating_point():
             var eps = (
@@ -282,13 +458,20 @@ struct RMSNORM:
             def row_fw(n: Int) {imm res_ptr, imm x_ptr, imm w_ptr, imm eps}:
                 var base = n * D
                 var rrms = _row_rrms[dt, acc_dt](x_ptr, base, D, eps)
-                for d in range(D):
+
+                def rms_step[
+                    w_sz: Int
+                ](d: Int) {
+                    imm res_ptr, imm x_ptr, imm w_ptr, imm base, imm rrms
+                }:
                     var y = (
-                        x_ptr[unsafe_offset=base + d].cast[acc_dt]()
+                        x_ptr.unsafe_load[width=w_sz](base + d).cast[acc_dt]()
                         * rrms
-                        * w_ptr[unsafe_offset=d].cast[acc_dt]()
+                        * w_ptr.unsafe_load[width=w_sz](d).cast[acc_dt]()
                     )
                     res_ptr.unsafe_store(base + d, y.cast[dt]())
+
+                vectorize[width](D, rms_step)
 
             comptime if (
                 x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
@@ -317,6 +500,7 @@ struct RMSNORM:
         comptime D = x_shape[x_shape.rank() - 1]
         comptime N = x_shape.num_elements() // D
         comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
 
         comptime if acc_dt.is_floating_point():
             var eps = (
@@ -345,25 +529,77 @@ struct RMSNORM:
                     var base = n * D
                     var rrms = _row_rrms[dt, acc_dt](x_ptr, base, D, eps)
                     var rrms2 = rrms * rrms
-                    var c = Scalar[acc_dt](0.0)
-                    for d in range(D):
-                        var x_d = x_ptr[unsafe_offset=base + d].cast[acc_dt]()
-                        var dy = (
-                            ug_ptr[unsafe_offset=base + d].cast[acc_dt]()
-                            * w_ptr[unsafe_offset=d].cast[acc_dt]()
-                        )
-                        c += dy * x_d
-                    c *= inv_d
 
-                    for d in range(D):
-                        var x_d = x_ptr[unsafe_offset=base + d].cast[acc_dt]()
+                    var c_v = SIMD[acc_dt, width](0.0)
+                    var c_t = Scalar[acc_dt](0.0)
+
+                    def c_step[
+                        w_sz: Int
+                    ](d: Int) {
+                        mut c_v,
+                        mut c_t,
+                        imm ug_ptr,
+                        imm x_ptr,
+                        imm w_ptr,
+                        imm base,
+                    }:
+                        comptime if w_sz == width:
+                            var x_d = x_ptr.unsafe_load[width=width](
+                                base + d
+                            ).cast[acc_dt]()
+                            var dy = (
+                                ug_ptr.unsafe_load[width=width](base + d).cast[
+                                    acc_dt
+                                ]()
+                                * w_ptr.unsafe_load[width=width](d).cast[
+                                    acc_dt
+                                ]()
+                            )
+                            c_v = dy.fma(x_d, c_v)
+                        else:
+                            var x_d = x_ptr.unsafe_load[width=w_sz](
+                                base + d
+                            ).cast[acc_dt]()
+                            var dy = (
+                                ug_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                    acc_dt
+                                ]()
+                                * w_ptr.unsafe_load[width=w_sz](d).cast[
+                                    acc_dt
+                                ]()
+                            )
+                            c_t += (dy * x_d).reduce_add()
+
+                    vectorize[width](D, c_step)
+                    var c = (c_v.reduce_add() + c_t) * inv_d * rrms2
+
+                    def dx_step[
+                        w_sz: Int
+                    ](d: Int) {
+                        imm ug_ptr,
+                        imm x_ptr,
+                        imm w_ptr,
+                        imm g_ptr,
+                        imm base,
+                        imm rrms,
+                        imm c,
+                    }:
+                        var x_d = x_ptr.unsafe_load[width=w_sz](base + d).cast[
+                            acc_dt
+                        ]()
                         var dy = (
-                            ug_ptr[unsafe_offset=base + d].cast[acc_dt]()
-                            * w_ptr[unsafe_offset=d].cast[acc_dt]()
+                            ug_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                acc_dt
+                            ]()
+                            * w_ptr.unsafe_load[width=w_sz](d).cast[acc_dt]()
                         )
-                        var dx = rrms * (dy - x_d * rrms2 * c)
-                        var g_old = g_ptr[unsafe_offset=base + d].cast[acc_dt]()
+                        var dx = rrms * (dy - x_d * c)
+                        var g_old = g_ptr.unsafe_load[width=w_sz](
+                            base + d
+                        ).cast[acc_dt]()
                         g_ptr.unsafe_store(base + d, (g_old + dx).cast[dt]())
+
+                    vectorize[width](D, dx_step)
 
                 comptime if (
                     x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
@@ -376,13 +612,41 @@ struct RMSNORM:
                 var acc = List[Scalar[acc_dt]](
                     length=D, fill=Scalar[acc_dt](0.0)
                 )
+                var acc_ptr = acc.unsafe_ptr()
+                var ug_ptr = ug.data()
                 var x_ptr = x.data()
                 for n in range(N):
                     var base = n * D
                     var rrms = _row_rrms[dt, acc_dt](x_ptr, base, D, eps)
-                    for d in range(D):
-                        var xhat = x[base + d].cast[acc_dt]() * rrms
-                        acc[d] += ug[base + d].cast[acc_dt]() * xhat
-                for d in range(D):
-                    var g_old = grad[d].cast[acc_dt]()
-                    grad[d] = (g_old + acc[d]).cast[dt]()
+
+                    def dw_step[
+                        w_sz: Int
+                    ](d: Int) {
+                        imm acc_ptr, imm ug_ptr, imm x_ptr, imm base, imm rrms
+                    }:
+                        var xhat = (
+                            x_ptr.unsafe_load[width=w_sz](base + d).cast[
+                                acc_dt
+                            ]()
+                            * rrms
+                        )
+                        var du = ug_ptr.unsafe_load[width=w_sz](base + d).cast[
+                            acc_dt
+                        ]()
+                        acc_ptr.unsafe_store(
+                            d,
+                            du.fma(xhat, acc_ptr.unsafe_load[width=w_sz](d)),
+                        )
+
+                    vectorize[width](D, dw_step)
+
+                var g_ptr = grad.data()
+
+                def flush_w[w_sz: Int](d: Int) {imm g_ptr, imm acc_ptr}:
+                    var g_old = g_ptr.unsafe_load[width=w_sz](d).cast[acc_dt]()
+                    g_ptr.unsafe_store(
+                        d,
+                        (g_old + acc_ptr.unsafe_load[width=w_sz](d)).cast[dt](),
+                    )
+
+                vectorize[width](D, flush_w)
