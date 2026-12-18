@@ -87,7 +87,8 @@ struct Model[
             self.perf_metrics = PerfMetrics()
 
         self.allocate_tensor_memory()
-        self.allocate_grad_memory()
+        comptime if not Self.g.compile_stats.inference_only:
+            self.allocate_grad_memory()
 
         if not inference_only and not Self.g.loss_out:
             print(
@@ -416,6 +417,10 @@ struct Model[
 
     def backward[*Ts: TensorInput](mut self, *upper_grads: *Ts):
         """Main entrypoint of backward pass."""
+        comptime assert not Self.g.compile_stats.inference_only, (
+            "Model.backward() cannot be called on a Graph compiled with"
+            " CompileOptions(inference_only=True)"
+        )
         comptime if upper_grads.__len__() == 0:
             if Self.g.loss_out:
                 comptime loss_dt = Self.g.loss_dtype
@@ -722,10 +727,19 @@ struct Model[
             else:
                 self.parameters.tensors.append_zero(p.shape, p_dt, p)
 
+        var n_aliases = len(g_rt.buffer_aliases)
         for i in range(len(g_rt.nodes)):
             for j in range(len(g_rt.nodes[i].outputs)):
                 var out = g_rt.nodes[i].outputs[j]
-                self.parameters.tensors.append_zero(out.shape, out.dtype, out)
+                var oid = Int(out.name)
+                if oid < n_aliases and g_rt.buffer_aliases[oid] >= 0:
+                    self.parameters.tensors.alias_symbol_by_id(
+                        out, UInt32(g_rt.buffer_aliases[oid])
+                    )
+                else:
+                    self.parameters.tensors.append_zero(
+                        out.shape, out.dtype, out
+                    )
 
     def allocate_grad_memory(mut self):
         var g_rt = materialize[Self.g]()

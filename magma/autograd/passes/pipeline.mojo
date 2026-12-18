@@ -5,6 +5,7 @@ from .dce import (
     schedule_inference_first_parts,
     validate_graph_parts,
 )
+from .liveness import plan_activation_buffers_parts
 from .types import CompileOptions, CompileStats
 
 
@@ -41,6 +42,23 @@ def schedule_inference_first(mut g: Graph) -> Int:
     )
 
 
+def plan_activation_buffers(
+    mut g: Graph, inference_only: Bool = False
+) -> Tuple[Int, Int]:
+    """Plan static buffer reuse on `g` and return `(reused, saved_bytes)`."""
+    var plan = plan_activation_buffers_parts(
+        g.nodes,
+        g.params,
+        g.inputs,
+        g.outputs,
+        g.loss_out,
+        g.symbol_count,
+        g.buffer_aliases,
+        inference_only=inference_only,
+    )
+    return (plan[0] - plan[1], plan[2] - plan[3])
+
+
 def run_compile_passes(
     mut g: Graph, options: CompileOptions = CompileOptions()
 ) -> CompileStats:
@@ -52,6 +70,7 @@ def run_compile_passes(
         g.outputs,
         g.loss_out,
         g.symbol_count,
+        g.buffer_aliases,
         options,
     )
     g.compile_stats = stats

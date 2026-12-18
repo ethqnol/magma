@@ -3,6 +3,11 @@ from std.os import abort
 from ..node import Node
 from ..params import ParamDict
 from ..symbol import Symbol
+from .liveness import (
+    count_activation_slots_and_bytes,
+    plan_activation_buffers_parts,
+    validate_buffer_aliases_parts,
+)
 from .types import CompileOptions, CompileStats
 
 
@@ -239,6 +244,7 @@ def run_compile_passes_parts(
     outputs: List[Symbol],
     loss_out: Optional[Symbol],
     symbol_count: UInt32,
+    mut buffer_aliases: List[Int],
     options: CompileOptions = CompileOptions(),
 ) -> CompileStats:
     """Execute the configured graph optimization passes and return stats."""
@@ -272,13 +278,50 @@ def run_compile_passes_parts(
     else:
         inf_nodes = count_inference_nodes_parts(nodes, outputs, symbol_count)
 
+    var slots_before: Int
+    var slots_after: Int
+    var bytes_before: Int
+    var bytes_after: Int
+    if options.reuse_buffers:
+        var plan = plan_activation_buffers_parts(
+            nodes,
+            params,
+            inputs,
+            outputs,
+            loss_out,
+            symbol_count,
+            buffer_aliases,
+            inference_only=options.inference_only,
+        )
+        slots_before = plan[0]
+        slots_after = plan[1]
+        bytes_before = plan[2]
+        bytes_after = plan[3]
+    else:
+        buffer_aliases = List[Int]()
+        var counts = count_activation_slots_and_bytes(nodes)
+        slots_before = counts[0]
+        slots_after = counts[0]
+        bytes_before = counts[1]
+        bytes_after = counts[1]
+
     if options.validate:
         validate_graph_parts(
             nodes, params, inputs, outputs, loss_out, symbol_count
         )
+        validate_buffer_aliases_parts(
+            nodes,
+            params,
+            inputs,
+            outputs,
+            loss_out,
+            symbol_count,
+            buffer_aliases,
+        )
 
     return CompileStats(
         compiled=True,
+        inference_only=options.inference_only,
         nodes_before=nodes_before,
         nodes_after=len(nodes),
         removed_nodes=removed_nodes,
@@ -286,4 +329,9 @@ def run_compile_passes_parts(
         params_after=len(params),
         removed_params=removed_params,
         inference_nodes=inf_nodes,
+        activation_slots_before=slots_before,
+        activation_slots_after=slots_after,
+        reused_buffers=slots_before - slots_after,
+        activation_bytes_before=bytes_before,
+        activation_bytes_after=bytes_after,
     )
