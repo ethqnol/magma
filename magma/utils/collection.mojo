@@ -155,6 +155,23 @@ struct Collection(Copyable, Movable, Sized):
         self.size = len(self._slots)
         self.capacity = self._slots.capacity()
 
+    def alias_symbol(mut self, symbol: Symbol, target: Symbol):
+        """Alias `symbol` onto `target`'s existing `TensorSlot`."""
+        self.alias_symbol_by_id(symbol, target.name)
+
+    def alias_symbol_by_id(
+        mut self, symbol: Symbol, target_symbol_name: UInt32
+    ):
+        """Alias `symbol` onto the existing slot for `target_symbol_name`."""
+        var target_idx = self.get_index(target_symbol_name)
+        if target_idx < 0 or target_idx >= self.size:
+            abort("Alias target symbol not found in Collection.")
+        if self._slots[target_idx].dtype != symbol.dtype:
+            abort("Alias target dtype does not match symbol dtype.")
+        if self._slots[target_idx].shape != symbol.shape:
+            abort("Alias target shape does not match symbol shape.")
+        self._register_symbol(symbol.name, target_idx)
+
     def get_index(self, symbol: Symbol) -> Int:
         """Return the slot index for the given Symbol, or -1 if absent."""
         return self.get_index(symbol.name)
@@ -260,6 +277,13 @@ struct Collection(Copyable, Movable, Sized):
         if idx < 0 or idx >= self.size:
             abort("Symbol not found in Collection.")
         return self._slots[idx].shape
+
+    def total_bytes(self) -> Int:
+        """Return total byte size allocated across unique `TensorSlot`s."""
+        var total = 0
+        for i in range(self.size):
+            total += self._slots[i].nbytes
+        return total
 
     def slot_nbytes(self, symbol: Symbol) -> Int:
         """Return the raw byte length stored for the given symbol."""

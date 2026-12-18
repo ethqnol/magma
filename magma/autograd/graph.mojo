@@ -35,6 +35,7 @@ struct Graph(Copyable, Movable):
     var out_dtype: DType
     var loss_dtype: DType
     var compile_stats: CompileStats
+    var buffer_aliases: List[Int]
 
     def __init__(out self, default_dtype: DType = dtype):
         self.inputs = List[Symbol]()
@@ -47,6 +48,7 @@ struct Graph(Copyable, Movable):
         self.out_dtype = default_dtype
         self.loss_dtype = default_dtype
         self.compile_stats = CompileStats()
+        self.buffer_aliases = List[Int]()
 
     def __init__(out self, *, deinit move: Self):
         self.inputs = move.inputs^
@@ -59,6 +61,7 @@ struct Graph(Copyable, Movable):
         self.out_dtype = move.out_dtype
         self.loss_dtype = move.loss_dtype
         self.compile_stats = move.compile_stats
+        self.buffer_aliases = move.buffer_aliases^
 
     def create_symbol(
         mut self,
@@ -378,5 +381,6 @@ struct Graph(Copyable, Movable):
             self.outputs,
             self.loss_out,
             self.symbol_count,
+            self.buffer_aliases,
             options,
         )

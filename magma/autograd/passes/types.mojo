@@ -1,5 +1,5 @@
 struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
-    """Configuration flags controlling `Graph.compile()` optimization passes."""
+    """Configuration flags controlling `Graph.compile()` passes."""
 
     var validate: Bool
     """Validate graph DAG, SSA, and symbol-table invariants before/after."""
@@ -9,6 +9,10 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
     """Remove parameter entries that are no longer referenced by live nodes."""
     var schedule_inference_first: Bool
     """Partition inference-reachable nodes ahead of loss-only nodes."""
+    var reuse_buffers: Bool
+    """Enable static activation buffer liveness analysis and slot reuse."""
+    var inference_only: Bool
+    """Skip backward buffer pinning and grad allocation for inference."""
 
     def __init__(
         out self,
@@ -16,12 +20,16 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
         eliminate_dead_nodes: Bool = True,
         prune_unused_params: Bool = True,
         schedule_inference_first: Bool = True,
+        reuse_buffers: Bool = True,
+        inference_only: Bool = False,
     ):
-        """Construct compile pass options with all passes enabled by default."""
+        """Construct compile pass options with safe defaults enabled."""
         self.validate = validate
         self.eliminate_dead_nodes = eliminate_dead_nodes
         self.prune_unused_params = prune_unused_params
         self.schedule_inference_first = schedule_inference_first
+        self.reuse_buffers = reuse_buffers
+        self.inference_only = inference_only
 
     def __eq__(self, other: Self) -> Bool:
         return (
@@ -29,6 +37,8 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
             and self.eliminate_dead_nodes == other.eliminate_dead_nodes
             and self.prune_unused_params == other.prune_unused_params
             and self.schedule_inference_first == other.schedule_inference_first
+            and self.reuse_buffers == other.reuse_buffers
+            and self.inference_only == other.inference_only
         )
 
     def write_to(self, mut writer: Some[Writer]):
@@ -42,6 +52,10 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
             self.prune_unused_params,
             ", inference_first=",
             self.schedule_inference_first,
+            ", reuse_buffers=",
+            self.reuse_buffers,
+            ", inference_only=",
+            self.inference_only,
             ")",
         )
 
@@ -51,6 +65,8 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
 
     var compiled: Bool
     """Whether `Graph.compile()` has been run on this graph."""
+    var inference_only: Bool
+    """Whether compiled for inference only (no backward grad buffers)."""
     var nodes_before: Int
     """Node count prior to running optimization passes."""
     var nodes_after: Int
@@ -65,10 +81,21 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
     """Number of unused parameter entries pruned."""
     var inference_nodes: Int
     """Number of nodes in the forward-inference prefix (`g.outputs`)."""
+    var activation_slots_before: Int
+    """Activation slot count prior to liveness-based buffer reuse."""
+    var activation_slots_after: Int
+    """Activation slot count remaining after buffer reuse."""
+    var reused_buffers: Int
+    """Number of activation buffers aliased onto reused slots."""
+    var activation_bytes_before: Int
+    """Total activation buffer bytes prior to buffer reuse."""
+    var activation_bytes_after: Int
+    """Total activation buffer bytes remaining after buffer reuse."""
 
     def __init__(
         out self,
         compiled: Bool = False,
+        inference_only: Bool = False,
         nodes_before: Int = 0,
         nodes_after: Int = 0,
         removed_nodes: Int = 0,
@@ -76,9 +103,15 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
         params_after: Int = 0,
         removed_params: Int = 0,
         inference_nodes: Int = 0,
+        activation_slots_before: Int = 0,
+        activation_slots_after: Int = 0,
+        reused_buffers: Int = 0,
+        activation_bytes_before: Int = 0,
+        activation_bytes_after: Int = 0,
     ):
         """Construct compile statistics (defaults to uncompiled zeros)."""
         self.compiled = compiled
+        self.inference_only = inference_only
         self.nodes_before = nodes_before
         self.nodes_after = nodes_after
         self.removed_nodes = removed_nodes
@@ -86,10 +119,16 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
         self.params_after = params_after
         self.removed_params = removed_params
         self.inference_nodes = inference_nodes
+        self.activation_slots_before = activation_slots_before
+        self.activation_slots_after = activation_slots_after
+        self.reused_buffers = reused_buffers
+        self.activation_bytes_before = activation_bytes_before
+        self.activation_bytes_after = activation_bytes_after
 
     def __eq__(self, other: Self) -> Bool:
         return (
             self.compiled == other.compiled
+            and self.inference_only == other.inference_only
             and self.nodes_before == other.nodes_before
             and self.nodes_after == other.nodes_after
             and self.removed_nodes == other.removed_nodes
@@ -97,6 +136,11 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
             and self.params_after == other.params_after
             and self.removed_params == other.removed_params
             and self.inference_nodes == other.inference_nodes
+            and self.activation_slots_before == other.activation_slots_before
+            and self.activation_slots_after == other.activation_slots_after
+            and self.reused_buffers == other.reused_buffers
+            and self.activation_bytes_before == other.activation_bytes_before
+            and self.activation_bytes_after == other.activation_bytes_after
         )
 
     def write_to(self, mut writer: Some[Writer]):
@@ -104,6 +148,8 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
         writer.write(
             "CompileStats(compiled=",
             self.compiled,
+            ", inference_only=",
+            self.inference_only,
             ", nodes=",
             self.nodes_before,
             "->",
@@ -116,5 +162,13 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
             self.params_after,
             ", inference_nodes=",
             self.inference_nodes,
+            ", act_slots=",
+            self.activation_slots_before,
+            "->",
+            self.activation_slots_after,
+            ", act_bytes=",
+            self.activation_bytes_before,
+            "->",
+            self.activation_bytes_after,
             ")",
         )

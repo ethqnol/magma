@@ -1,5 +1,6 @@
 from .pipeline import (
     eliminate_dead_nodes,
+    plan_activation_buffers,
     run_compile_passes,
     schedule_inference_first,
     validate_graph,
