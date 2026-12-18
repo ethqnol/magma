@@ -7,7 +7,16 @@ title: Getting Started
 
 ## Installation
 
-Magma uses [Pixi](https://pixi.sh) to manage Mojo 1.x, MAX, and optional Python parity test dependencies across `linux-64` and `osx-arm64`.
+Install `magma-mojo` from the [Modular Community](https://prefix.dev/channels/modular-community/packages/magma-mojo) channel via [Pixi](https://pixi.sh) (`linux-64`, `linux-aarch64`, `osx-arm64`):
+
+```bash
+pixi workspace channel add --prepend https://prefix.dev/modular-community
+pixi add magma-mojo
+```
+
+### Developing from Source
+
+To run the examples, benchmarks, or test suite from a local checkout:
 
 ```bash
 git clone https://github.com/ethqnol/magma.git

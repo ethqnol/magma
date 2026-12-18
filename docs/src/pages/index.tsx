@@ -97,7 +97,9 @@ export default function Home(): ReactNode {
               </Link>
             </div>
             <div className={styles.installStrip}>
-              <code>pixi install &amp;&amp; pixi run example-transformer</code>
+              <code>
+                pixi workspace channel add --prepend https://prefix.dev/modular-community &amp;&amp; pixi add magma-mojo
+              </code>
             </div>
           </div>
           <div className={styles.heroCode}>
