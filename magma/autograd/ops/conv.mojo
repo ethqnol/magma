@@ -1,15 +1,21 @@
-from std.algorithm.functional import vectorize
-from std.utils.index import IndexList
 from max.algorithm import parallelize
+from std.algorithm.functional import vectorize
+from std.math import max, min
+from std.memory import unsafe_memcpy, unsafe_memset_zero
+from std.utils.index import IndexList
 
 from magma import (
     ImmTensorView,
     MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
+    PARALLEL_GEMM_FLOPS,
     TensorShape,
     accum_dtype,
     nelts_of,
 )
 from magma.autograd.attributes import Attribute, AttributeVector
+
+from .matmul import dot_2d, dot_2d_transpose_t1, dot_2d_transpose_t2
 
 
 @always_inline
@@ -41,6 +47,128 @@ def get_result_shape(
     ) + 1
 
     return IndexList[2](result_x_dim, result_y_dim)
+
+
+@always_inline
+def _im2col_batch[
+    dt: DType,
+    in_c: Int,
+    in_x: Int,
+    in_y: Int,
+    k_x: Int,
+    k_y: Int,
+    out_x: Int,
+    out_y: Int,
+    pad_x: Int,
+    pad_y: Int,
+    stride_x: Int,
+    stride_y: Int,
+    dil_x: Int,
+    dil_y: Int,
+](col_ptr: MutPointer[Scalar[dt], _], in_ptr: ImmPointer[Scalar[dt], _],):
+    """Unfold one `(C_in, H, W)` image slice into `(C_in * kH * kW, S_out)`."""
+    comptime k_col = in_c * k_x * k_y
+    comptime s_out = out_x * out_y
+    comptime in_ch_stride = in_x * in_y
+    unsafe_memset_zero(col_ptr, k_col * s_out)
+
+    for ch in range(in_c):
+        var in_ch_base = ch * in_ch_stride
+        var col_ch_base = ch * (k_x * k_y)
+        for kx in range(k_x):
+            for ky in range(k_y):
+                var col_row = (col_ch_base + kx * k_y + ky) * s_out
+                for ux in range(out_x):
+                    var ix = ux * stride_x - pad_x + kx * dil_x
+                    if ix < 0 or ix >= in_x:
+                        continue
+                    var in_row_base = in_ch_base + ix * in_y
+                    var col_ux_base = col_row + ux * out_y
+                    comptime if stride_y == 1 and dil_y == 1:
+                        var y_shift = ky - pad_y
+                        var uy_min = max(0, -y_shift)
+                        var uy_max = min(out_y, in_y - y_shift)
+                        if uy_min < uy_max:
+                            unsafe_memcpy(
+                                dest=col_ptr.unsafe_offset(
+                                    col_ux_base + uy_min
+                                ),
+                                src=in_ptr.unsafe_offset(
+                                    in_row_base + uy_min + y_shift
+                                ),
+                                count=uy_max - uy_min,
+                            )
+                    else:
+                        for uy in range(out_y):
+                            var iy = uy * stride_y - pad_y + ky * dil_y
+                            if iy >= 0 and iy < in_y:
+                                col_ptr.unsafe_store(
+                                    col_ux_base + uy,
+                                    in_ptr[unsafe_offset=in_row_base + iy],
+                                )
+
+
+@always_inline
+def _col2im_batch[
+    dt: DType,
+    in_c: Int,
+    in_x: Int,
+    in_y: Int,
+    k_x: Int,
+    k_y: Int,
+    out_x: Int,
+    out_y: Int,
+    pad_x: Int,
+    pad_y: Int,
+    stride_x: Int,
+    stride_y: Int,
+    dil_x: Int,
+    dil_y: Int,
+](gx_ptr: MutPointer[Scalar[dt], _], col_ptr: ImmPointer[Scalar[dt], _],):
+    """Scatter-accumulate `(C_in * kH * kW, S_out)` columns into `grad_x`."""
+    comptime s_out = out_x * out_y
+    comptime in_ch_stride = in_x * in_y
+    comptime width = nelts_of[dt]()
+
+    for ch in range(in_c):
+        var gx_ch_base = ch * in_ch_stride
+        var col_ch_base = ch * (k_x * k_y)
+        for kx in range(k_x):
+            for ky in range(k_y):
+                var col_row = (col_ch_base + kx * k_y + ky) * s_out
+                for ux in range(out_x):
+                    var ix = ux * stride_x - pad_x + kx * dil_x
+                    if ix < 0 or ix >= in_x:
+                        continue
+                    var gx_row_base = gx_ch_base + ix * in_y
+                    var col_ux_base = col_row + ux * out_y
+                    comptime if stride_y == 1 and dil_y == 1:
+                        var y_shift = ky - pad_y
+                        var uy_min = max(0, -y_shift)
+                        var uy_max = min(out_y, in_y - y_shift)
+                        if uy_min < uy_max:
+                            var dst = gx_ptr.unsafe_offset(
+                                gx_row_base + uy_min + y_shift
+                            )
+                            var src = col_ptr.unsafe_offset(
+                                col_ux_base + uy_min
+                            )
+
+                            def acc_vec[w: Int](u: Int) {imm dst, imm src}:
+                                dst.unsafe_store(
+                                    u,
+                                    dst.unsafe_load[width=w](u)
+                                    + src.unsafe_load[width=w](u),
+                                )
+
+                            vectorize[width](uy_max - uy_min, acc_vec)
+                    else:
+                        for uy in range(out_y):
+                            var iy = uy * stride_y - pad_y + ky * dil_y
+                            if iy >= 0 and iy < in_y:
+                                gx_ptr[
+                                    unsafe_offset=gx_row_base + iy
+                                ] += col_ptr[unsafe_offset=col_ux_base + uy]
 
 
 struct CONV2D:
@@ -117,128 +245,97 @@ struct CONV2D:
         comptime k_y = kernel_shape[3]
         comptime out_x = output_shape[2]
         comptime out_y = output_shape[3]
-        comptime col_x = out_x
-        comptime col_y = out_y
-
-        comptime col_shape = TensorShape(
-            batch_size, col_x * col_y, in_channels * k_x * k_y
-        )
-
-        comptime inputs_strides = input_shape.strides()
-        comptime kernel_strides = kernel_shape.strides()
-        comptime outputs_strides = output_shape.strides()
-        comptime col_strides = col_shape.strides()
-        comptime acc_dt = accum_dtype[dt]()
+        comptime k_col = in_channels * k_x * k_y
+        comptime s_out = out_x * out_y
+        comptime in_batch_stride = in_channels * in_x * in_y
+        comptime out_batch_stride = out_channels * s_out
+        comptime flops = batch_size * out_channels * s_out * k_col
         comptime width = nelts_of[dt]()
 
-        var col = List[Scalar[dt]](
-            length=col_shape.num_elements(), fill=Scalar[dt](0)
-        )
-        var col_ptr = col.unsafe_ptr()
         var inputs_ptr = inputs.data()
         var kernel_ptr = kernel.data()
         var bias_ptr = bias.data()
         var outputs_ptr = outputs.data()
 
-        def im2col(batch: Int) {imm col_ptr, imm inputs_ptr}:
-            for ux in range(out_x):
-                for uy in range(out_y):
-                    for in_ch in range(in_channels):
-                        for kx in range(k_x):
-                            for ky in range(k_y):
-                                var ix = (
-                                    ux * stride_x - padding_x + kx * dilation_x
-                                )
-                                var iy = (
-                                    uy * stride_y - padding_y + ky * dilation_y
-                                )
-
-                                if ix < 0 or iy < 0 or ix >= in_x or iy >= in_y:
-                                    continue
-
-                                var col_index = (
-                                    batch * col_strides[0]
-                                    + (ux * col_y + uy) * col_strides[1]
-                                    + (in_ch * k_x * k_y + kx * k_y + ky)
-                                )
-
-                                var input_index = (
-                                    batch * inputs_strides[0]
-                                    + in_ch * inputs_strides[1]
-                                    + ix * inputs_strides[2]
-                                    + iy
-                                )
-
-                                col_ptr[unsafe_offset=col_index] = inputs_ptr[
-                                    unsafe_offset=input_index
-                                ]
-
-        parallelize(im2col, batch_size)
-
-        def conv(
+        def run_batch[
+            inner_par: Bool
+        ](
             batch: Int,
-        ) {imm col_ptr, imm kernel_ptr, imm bias_ptr, imm outputs_ptr}:
-            for out_ch in range(out_channels):
-                for ux in range(out_x):
-                    for uy in range(out_y):
-                        var result = SIMD[acc_dt, width](0)
+            col_ptr: MutPointer[Scalar[dt], _],
+            inputs_p: ImmPointer[Scalar[dt], _],
+            kernel_p: ImmPointer[Scalar[dt], _],
+            bias_p: ImmPointer[Scalar[dt], _],
+            outputs_p: MutPointer[Scalar[dt], _],
+        ):
+            var in_b = inputs_p.unsafe_offset(batch * in_batch_stride)
+            var out_b = outputs_p.unsafe_offset(batch * out_batch_stride)
+            _im2col_batch[
+                dt,
+                in_channels,
+                in_x,
+                in_y,
+                k_x,
+                k_y,
+                out_x,
+                out_y,
+                padding_x,
+                padding_y,
+                stride_x,
+                stride_y,
+                dilation_x,
+                dilation_y,
+            ](col_ptr, in_b)
 
-                        def v_im2col[
-                            _nelts: Int
-                        ](in_ch_kx_ky: Int) {
-                            mut result,
-                            imm col_ptr,
-                            imm kernel_ptr,
-                            imm batch,
-                            imm ux,
-                            imm uy,
-                            imm out_ch,
-                        }:
-                            var col_index = (
-                                batch * col_strides[0]
-                                + (ux * col_y + uy) * col_strides[1]
-                                + in_ch_kx_ky
-                            )
+            dot_2d[
+                out_channels,
+                s_out,
+                k_col,
+                accumulate=False,
+                parallel=inner_par,
+                dt=dt,
+            ](out_b, kernel_p, col_ptr)
 
-                            var kernel_index = (
-                                out_ch * kernel_strides[0] + in_ch_kx_ky
-                            )
+            for ch in range(out_channels):
+                var row_ptr = out_b.unsafe_offset(ch * s_out)
+                var b_val = bias_p[unsafe_offset=ch]
 
-                            comptime if _nelts == width:
-                                result += (
-                                    col_ptr.unsafe_load[width=width](
-                                        col_index
-                                    ).cast[acc_dt]()
-                                    * kernel_ptr.unsafe_load[width=width](
-                                        kernel_index
-                                    ).cast[acc_dt]()
-                                )
-                            else:
-                                result[0] += (
-                                    col_ptr.unsafe_load[width=_nelts](
-                                        col_index
-                                    ).cast[acc_dt]()
-                                    * kernel_ptr.unsafe_load[width=_nelts](
-                                        kernel_index
-                                    ).cast[acc_dt]()
-                                ).reduce_add()
+                def add_b[w: Int](u: Int) {imm row_ptr, imm b_val}:
+                    row_ptr.unsafe_store(
+                        u, row_ptr.unsafe_load[width=w](u) + SIMD[dt, w](b_val)
+                    )
 
-                        vectorize[width](in_channels * k_x * k_y, v_im2col)
+                vectorize[width](s_out, add_b)
 
-                        var output_index = (
-                            batch * outputs_strides[0]
-                            + out_ch * outputs_strides[1]
-                            + ux * outputs_strides[2]
-                            + uy
-                        )
+        comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
 
-                        outputs_ptr[unsafe_offset=output_index] = (
-                            result.reduce_add()
-                            + bias_ptr[unsafe_offset=out_ch].cast[acc_dt]()
-                        ).cast[dt]()
+            def batch_work(
+                batch: Int,
+            ) {imm inputs_ptr, imm kernel_ptr, imm bias_ptr, imm outputs_ptr}:
+                var col = List[Scalar[dt]](
+                    length=k_col * s_out, fill=Scalar[dt](0)
+                )
+                run_batch[False](
+                    batch,
+                    col.unsafe_ptr(),
+                    inputs_ptr,
+                    kernel_ptr,
+                    bias_ptr,
+                    outputs_ptr,
+                )
 
-        parallelize(conv, batch_size)
-        _ = col^
+            parallelize(batch_work, batch_size)
+        else:
+            var col = List[Scalar[dt]](length=k_col * s_out, fill=Scalar[dt](0))
+            var col_ptr = col.unsafe_ptr()
+            for batch in range(batch_size):
+                run_batch[True](
+                    batch,
+                    col_ptr,
+                    inputs_ptr,
+                    kernel_ptr,
+                    bias_ptr,
+                    outputs_ptr,
+                )
 
     @staticmethod
     def backward[
@@ -274,154 +371,126 @@ struct CONV2D:
         comptime dilation_0 = dilation[0]
         comptime dilation_1 = dilation[1]
 
-        comptime inputs_strides = input_shape.strides()
-        comptime kernel_strides = kernel_shape.strides()
-        comptime ug_strides = ug_shape.strides()
-        comptime inputs_strides_0 = inputs_strides[0]
-        comptime inputs_strides_1 = inputs_strides[1]
-        comptime inputs_strides_2 = inputs_strides[2]
-        comptime kernel_strides_0 = kernel_strides[0]
-        comptime kernel_strides_1 = kernel_strides[1]
-        comptime kernel_strides_2 = kernel_strides[2]
-        comptime ug_strides_0 = ug_strides[0]
-        comptime ug_strides_1 = ug_strides[1]
-        comptime ug_strides_2 = ug_strides[2]
-
-        comptime input_shape_0 = input_shape[0]
-        comptime input_shape_1 = input_shape[1]
-        comptime input_shape_2 = input_shape[2]
-        comptime input_shape_3 = input_shape[3]
-        comptime kernel_shape_2 = kernel_shape[2]
-        comptime kernel_shape_3 = kernel_shape[3]
-        comptime ug_shape_0 = ug_shape[0]
-        comptime ug_shape_1 = ug_shape[1]
-        comptime ug_shape_2 = ug_shape[2]
-        comptime ug_shape_3 = ug_shape[3]
-
+        comptime batch_size = input_shape[0]
+        comptime in_channels = input_shape[1]
+        comptime in_x = input_shape[2]
+        comptime in_y = input_shape[3]
+        comptime out_channels = ug_shape[1]
+        comptime k_x = kernel_shape[2]
+        comptime k_y = kernel_shape[3]
+        comptime out_x = ug_shape[2]
+        comptime out_y = ug_shape[3]
+        comptime k_col = in_channels * k_x * k_y
+        comptime s_out = out_x * out_y
+        comptime in_batch_stride = in_channels * in_x * in_y
+        comptime out_batch_stride = out_channels * s_out
+        comptime flops = batch_size * out_channels * s_out * k_col
         comptime acc_dt = accum_dtype[dt]()
+
         var res_ptr = grad.data()
         var ug_ptr = ug.data()
 
         comptime if tensor_id == 0:
             var kernel_ptr = kernel.data()
 
-            def input_grad(
+            def run_dx_batch[
+                inner_par: Bool
+            ](
                 batch: Int,
-            ) {imm res_ptr, imm ug_ptr, imm kernel_ptr}:
-                for out_ch in range(ug_shape_1):
-                    for ux in range(ug_shape_2):
-                        for uy in range(ug_shape_3):
-                            var ix_base = ux * stride_0 - padding_0
-                            var iy_base = uy * stride_1 - padding_1
+                dcol_ptr: MutPointer[Scalar[dt], _],
+                gx_base: MutPointer[Scalar[dt], _],
+                ug_base: ImmPointer[Scalar[dt], _],
+                kern_p: ImmPointer[Scalar[dt], _],
+            ):
+                var ug_b = ug_base.unsafe_offset(batch * out_batch_stride)
+                var gx_b = gx_base.unsafe_offset(batch * in_batch_stride)
+                dot_2d_transpose_t1[
+                    k_col,
+                    s_out,
+                    out_channels,
+                    accumulate=False,
+                    parallel=inner_par,
+                    dt=dt,
+                ](dcol_ptr, kern_p, ug_b)
+                _col2im_batch[
+                    dt,
+                    in_channels,
+                    in_x,
+                    in_y,
+                    k_x,
+                    k_y,
+                    out_x,
+                    out_y,
+                    padding_0,
+                    padding_1,
+                    stride_0,
+                    stride_1,
+                    dilation_0,
+                    dilation_1,
+                ](gx_b, dcol_ptr)
 
-                            var ug_val = ug_ptr[
-                                unsafe_offset=batch * ug_strides_0
-                                + out_ch * ug_strides_1
-                                + ux * ug_strides_2
-                                + uy
-                            ]
+            comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
 
-                            for in_ch in range(input_shape_1):
-                                for kx in range(kernel_shape_2):
-                                    for ky in range(kernel_shape_3):
-                                        var ix = ix_base + kx * dilation_0
-                                        var iy = iy_base + ky * dilation_1
+                def dx_work(
+                    batch: Int,
+                ) {imm res_ptr, imm ug_ptr, imm kernel_ptr}:
+                    var dcol = List[Scalar[dt]](
+                        length=k_col * s_out, fill=Scalar[dt](0)
+                    )
+                    run_dx_batch[False](
+                        batch, dcol.unsafe_ptr(), res_ptr, ug_ptr, kernel_ptr
+                    )
 
-                                        if (
-                                            ix < 0
-                                            or iy < 0
-                                            or ix >= input_shape_2
-                                            or iy >= input_shape_3
-                                        ):
-                                            continue
-
-                                        var kernel_index = (
-                                            out_ch * kernel_strides_0
-                                            + in_ch * kernel_strides_1
-                                            + kx * kernel_strides_2
-                                            + ky
-                                        )
-
-                                        var input_index = (
-                                            batch * inputs_strides_0
-                                            + in_ch * inputs_strides_1
-                                            + ix * inputs_strides_2
-                                            + iy
-                                        )
-                                        res_ptr[unsafe_offset=input_index] += (
-                                            kernel_ptr[
-                                                unsafe_offset=kernel_index
-                                            ]
-                                            * ug_val
-                                        )
-
-            parallelize(input_grad, input_shape_0)
+                parallelize(dx_work, batch_size)
+            else:
+                var dcol = List[Scalar[dt]](
+                    length=k_col * s_out, fill=Scalar[dt](0)
+                )
+                var dcol_ptr = dcol.unsafe_ptr()
+                for batch in range(batch_size):
+                    run_dx_batch[True](
+                        batch, dcol_ptr, res_ptr, ug_ptr, kernel_ptr
+                    )
 
         elif tensor_id == 1:
             var inputs_ptr = inputs.data()
-
-            def kernel_grad(
-                out_ch: Int,
-            ) {imm res_ptr, imm inputs_ptr, imm ug_ptr}:
-                var channel_offset = out_ch * kernel_strides_0
-                for k in range(input_shape_1 * kernel_shape_2 * kernel_shape_3):
-                    var div_res, ky = divmod(k, kernel_shape_3)
-                    var in_ch = k // (kernel_shape_2 * kernel_shape_3)
-                    var kx = div_res % kernel_shape_2
-
-                    var result = Scalar[acc_dt](0)
-                    for batch in range(input_shape_0):
-                        for ux in range(ug_shape_2):
-                            for uy in range(ug_shape_3):
-                                var ix = (
-                                    ux * stride_0 - padding_0 + kx * dilation_0
-                                )
-                                var iy = (
-                                    uy * stride_1 - padding_1 + ky * dilation_1
-                                )
-
-                                if (
-                                    ix < 0
-                                    or iy < 0
-                                    or ix >= input_shape_2
-                                    or iy >= input_shape_3
-                                ):
-                                    continue
-
-                                var input_index = (
-                                    batch * inputs_strides_0
-                                    + in_ch * inputs_strides_1
-                                    + ix * inputs_strides_2
-                                    + iy
-                                )
-                                var ug_index = (
-                                    batch * ug_strides_0
-                                    + out_ch * ug_strides_1
-                                    + ux * ug_strides_2
-                                    + uy
-                                )
-
-                                result += (
-                                    inputs_ptr[unsafe_offset=input_index].cast[
-                                        acc_dt
-                                    ]()
-                                    * ug_ptr[unsafe_offset=ug_index].cast[
-                                        acc_dt
-                                    ]()
-                                )
-
-                    var kernel_index = channel_offset + k
-                    res_ptr[unsafe_offset=kernel_index] += result.cast[dt]()
-
-            parallelize(kernel_grad, ug_shape_1)
+            var col = List[Scalar[dt]](length=k_col * s_out, fill=Scalar[dt](0))
+            var col_ptr = col.unsafe_ptr()
+            for batch in range(batch_size):
+                var in_b = inputs_ptr.unsafe_offset(batch * in_batch_stride)
+                var ug_b = ug_ptr.unsafe_offset(batch * out_batch_stride)
+                _im2col_batch[
+                    dt,
+                    in_channels,
+                    in_x,
+                    in_y,
+                    k_x,
+                    k_y,
+                    out_x,
+                    out_y,
+                    padding_0,
+                    padding_1,
+                    stride_0,
+                    stride_1,
+                    dilation_0,
+                    dilation_1,
+                ](col_ptr, in_b)
+                dot_2d_transpose_t2[
+                    out_channels,
+                    k_col,
+                    s_out,
+                    accumulate=True,
+                    parallel=True,
+                    dt=dt,
+                ](res_ptr, ug_b, col_ptr)
 
         else:
 
             def bias_grad(out_ch: Int) {imm res_ptr, imm ug_ptr}:
-                var channel_offset = out_ch * ug_strides_1
+                var channel_offset = out_ch * s_out
                 var sum = Scalar[acc_dt](0)
-                for batch in range(ug_shape_0):
-                    var batch_offset = batch * ug_strides_0 + channel_offset
+                for batch in range(batch_size):
+                    var batch_offset = batch * out_batch_stride + channel_offset
 
                     def vec_sum[
                         w: Int
@@ -432,8 +501,15 @@ struct CONV2D:
                             .reduce_add()
                         )
 
-                    vectorize[nelts_of[dt]()](ug_shape_2 * ug_shape_3, vec_sum)
+                    vectorize[nelts_of[dt]()](s_out, vec_sum)
 
                 res_ptr[unsafe_offset=out_ch] += sum.cast[dt]()
 
-            parallelize(bias_grad, ug_shape_1)
+            comptime if (
+                ug_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+                and out_channels >= 2
+            ):
+                parallelize(bias_grad, out_channels)
+            else:
+                for out_ch in range(out_channels):
+                    bias_grad(out_ch)
