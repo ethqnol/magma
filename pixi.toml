@@ -15,6 +15,7 @@ test-python = { cmd = "mojo run scripts/run_tests.mojo --suite python" }
 test = { cmd = "mojo run scripts/run_tests.mojo --suite all" }
 check = { depends-on = ["format-check", "test"] }
 bench = { cmd = "python benchmarks/run_benchmarks.py" }
+bench-blas = { cmd = "python benchmarks/run_benchmarks.py --blas" }
 example-housing = { cmd = "mojo run -I . examples/housing.mojo" }
 example-sin = { cmd = "mojo run -I . examples/sin_estimate.mojo" }
 example-mnist = { cmd = "mojo run -I . examples/mnist.mojo" }
