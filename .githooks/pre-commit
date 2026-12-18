@@ -7,8 +7,8 @@ set -euo pipefail
 staged_files=()
 while IFS= read -r -d '' file; do
   case "$file" in
-    magma/*.mojo|tests/*.mojo|examples/*.mojo|scripts/*.mojo|\
-    magma/*.py|tests/*.py|examples/*.py|scripts/*.py)
+    magma/*.mojo|tests/*.mojo|examples/*.mojo|scripts/*.mojo|benchmarks/*.mojo|\
+    magma/*.py|tests/*.py|examples/*.py|scripts/*.py|benchmarks/*.py)
       staged_files+=("$file")
       ;;
   esac
