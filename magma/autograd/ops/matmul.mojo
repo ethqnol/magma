@@ -1,6 +1,8 @@
 from std.algorithm.functional import vectorize
+from std.ffi import c_double, c_float, c_int, external_call
 from std.math import max
 from std.memory import unsafe_memset_zero, unsafe_stack_allocation
+from std.sys.defines import get_defined_int
 from std.sys.info import simd_width_of
 from std.utils.index import IndexList
 from max.algorithm import parallelize
@@ -237,6 +239,70 @@ def calculate_block_t2[
         vectorize[nelts](BLOCK_N, vec_store)
 
 
+comptime BLAS_GEMM_FLOPS = 1_000_000
+comptime USE_MAGMA_BLAS = get_defined_int["MAGMA_BLAS", 0]() != 0
+
+
+@always_inline
+def _cblas_gemm[
+    M: Int,
+    N: Int,
+    K: Int,
+    trans_a: Bool,
+    trans_b: Bool,
+    accumulate: Bool,
+    dt: DType,
+](
+    C: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+):
+    """Dispatch `float32`/`float64` row-major GEMM to CBLAS."""
+    comptime layout: c_int = 101  # CblasRowMajor
+    comptime ta: c_int = 112 if trans_a else 111
+    comptime tb: c_int = 112 if trans_b else 111
+    comptime lda: c_int = c_int(M) if trans_a else c_int(K)
+    comptime ldb: c_int = c_int(K) if trans_b else c_int(N)
+    comptime ldc: c_int = c_int(N)
+
+    comptime if dt == DType.float32:
+        comptime beta = c_float(1.0) if accumulate else c_float(0.0)
+        external_call["cblas_sgemm", NoneType](
+            layout,
+            ta,
+            tb,
+            c_int(M),
+            c_int(N),
+            c_int(K),
+            c_float(1.0),
+            A,
+            lda,
+            B,
+            ldb,
+            beta,
+            C,
+            ldc,
+        )
+    elif dt == DType.float64:
+        comptime beta = c_double(1.0) if accumulate else c_double(0.0)
+        external_call["cblas_dgemm", NoneType](
+            layout,
+            ta,
+            tb,
+            c_int(M),
+            c_int(N),
+            c_int(K),
+            c_double(1.0),
+            A,
+            lda,
+            B,
+            ldb,
+            beta,
+            C,
+            ldc,
+        )
+
+
 @always_inline
 def dot_2d[
     M: Int,
@@ -250,6 +316,17 @@ def dot_2d[
     t1: ImmPointer[Scalar[dt], _],
     t2: ImmPointer[Scalar[dt], _],
 ):
+    comptime if (
+        USE_MAGMA_BLAS
+        and (dt == DType.float32 or dt == DType.float64)
+        and M > 0
+        and N > 0
+        and K > 0
+        and M * N * K >= BLAS_GEMM_FLOPS
+    ):
+        _cblas_gemm[M, N, K, False, False, accumulate, dt](res, t1, t2)
+        return
+
     comptime nelts = simd_width_of[dt]()
     comptime BLOCK_N = 8 * 2
     comptime BLOCK_M = 6
@@ -321,6 +398,17 @@ def dot_2d_transpose_t2[
     B: ImmPointer[Scalar[dt], _],
 ):
     """Compute C = A @ B^T where A is (M, K), B is (N, K), and C is (M, N)."""
+    comptime if (
+        USE_MAGMA_BLAS
+        and (dt == DType.float32 or dt == DType.float64)
+        and M > 0
+        and N > 0
+        and K > 0
+        and M * N * K >= BLAS_GEMM_FLOPS
+    ):
+        _cblas_gemm[M, N, K, False, True, accumulate, dt](C, A, B)
+        return
+
     comptime nelts = simd_width_of[dt]()
     comptime BLOCK_N = 8 * 2
     comptime BLOCK_M = 6
@@ -383,6 +471,17 @@ def dot_2d_transpose_t1[
     B: ImmPointer[Scalar[dt], _],
 ):
     """Compute C = A^T @ B where A is (K, M), B is (K, N), and C is (M, N)."""
+    comptime if (
+        USE_MAGMA_BLAS
+        and (dt == DType.float32 or dt == DType.float64)
+        and M > 0
+        and N > 0
+        and K > 0
+        and M * N * K >= BLAS_GEMM_FLOPS
+    ):
+        _cblas_gemm[M, N, K, True, False, accumulate, dt](C, A, B)
+        return
+
     comptime nelts = simd_width_of[dt]()
     comptime BLOCK_N = 8 * 2
     comptime BLOCK_M = 6

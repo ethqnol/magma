@@ -135,6 +135,35 @@ self-contained PRs with minimal ambiguity.
 - Static KV-cache buffer support in `MultiHeadAttention` + `RoPE(offset=...)`
   for fast single-token decode steps in `TinyGPT` and `GPT-2`.
 
+### CPU Kernel Performance & Optional CBLAS Backend
+- **Scope:** `Medium` → `Large` | **Dependencies:** None
+- **Design policy:** Keep Magma **100% pure Mojo by default** with zero
+  required external libraries or `-Xlinker` flags. Do not hard-link BLAS by
+  default and do not use runtime `DLHandle`/`OwnedDLHandle` loading.
+- **Pure-Mojo CPU kernel optimizations (default path):**
+  - **Preallocated in-place backward accumulation (`backward_into`):** Eliminate
+    per-op heap allocations and intermediate tensor copies in `Model.backward`
+    to speed up memory-bound norms (`LayerNorm`, `RMSNorm`), residual paths,
+    and end-to-end training steps.
+  - **Packed, register-blocked GEMM microkernel:** Add B-panel packing and
+    register-tiled FMA accumulation in `magma/autograd/ops/matmul.mojo`
+    (supporting `float32`, `float64`, `float16`, `bfloat16` across `linux-64`
+    and `osx-arm64`) to close the remaining large-GEMM gap vs vendor BLAS.
+  - **`Conv2d` workspace reuse & direct/blocked kernels:** Border-only
+    `im2col` zeroing, `1x1` zero-copy fast path, uninitialized batch scratch
+    reuse, and parallel `grad_kernel` are shipped; direct/blocked spatial
+    `Conv2d` kernels remain future work.
+- **Optional compile-time CBLAS backend (`-D MAGMA_BLAS=1`, shipped):**
+  - Gate `external_call["cblas_sgemm", ...]` / `external_call["cblas_dgemm", ...]`
+    behind `get_defined_int["MAGMA_BLAS", 0]() != 0` in
+    `magma/autograd/ops/matmul.mojo`.
+  - Dispatches for `float32`/`float64` GEMMs above `BLAS_GEMM_FLOPS`
+    (keeping small GEMMs on pure Mojo and `float16`/`bfloat16` on pure Mojo).
+  - Enabled via `pixi run bench-blas` (sets `OPENBLAS_NUM_THREADS=1` to avoid
+    thread-pool contention with MAX's `parallelize` runtime, and links
+    `$CONDA_PREFIX/lib/libcblas.so` directly with `-rpath` on Linux or
+    `-framework Accelerate` on macOS).
+
 ### Documentation & Interop
 - **Docstring Coverage** (`Good First Issue`): Complete Google-style docstrings
   (`Parameters`, `Args`, `Returns`, `Raises`, and LaTeX math) across remaining

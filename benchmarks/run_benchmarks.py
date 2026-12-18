@@ -1,3 +1,4 @@
+import argparse
 import os
 import platform
 import subprocess
@@ -55,26 +56,67 @@ def _mojo_version() -> str:
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Run Magma microbenchmarks.")
+    parser.add_argument(
+        "--blas",
+        action="store_true",
+        help="Build with optional compile-time CBLAS backend (-D MAGMA_BLAS=1).",
+    )
+    args = parser.parse_args()
+
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     bench_bin = os.path.join(tempfile.gettempdir(), "magma_bench_runner")
+    build_cmd = [
+        "mojo",
+        "build",
+        "-I",
+        repo_root,
+    ]
+    if args.blas:
+        build_cmd.extend(["-D", "MAGMA_BLAS=1"])
+        if platform.system() == "Darwin":
+            build_cmd.extend(
+                ["-Xlinker", "-framework", "-Xlinker", "Accelerate"]
+            )
+        else:
+            conda_prefix = os.environ.get("CONDA_PREFIX")
+            conda_cblas = os.path.join(
+                conda_prefix, "lib", "libcblas.so"
+            ) if conda_prefix else ""
+            if conda_cblas and os.path.exists(conda_cblas):
+                build_cmd.extend(
+                    [
+                        "-Xlinker",
+                        conda_cblas,
+                        "-Xlinker",
+                        "-rpath",
+                        "-Xlinker",
+                        os.path.join(conda_prefix, "lib"),
+                    ]
+                )
+            else:
+                build_cmd.extend(["-Xlinker", "-lcblas"])
+    build_cmd.extend(
+        [
+            os.path.join(repo_root, "benchmarks", "bench_magma.mojo"),
+            "-o",
+            bench_bin,
+        ]
+    )
 
     try:
         subprocess.run(
-            [
-                "mojo",
-                "build",
-                "-I",
-                repo_root,
-                os.path.join(repo_root, "benchmarks", "bench_magma.mojo"),
-                "-o",
-                bench_bin,
-            ],
+            build_cmd,
             cwd=repo_root,
             check=True,
         )
+        run_env = os.environ.copy()
+        if args.blas:
+            run_env.setdefault("OPENBLAS_NUM_THREADS", "1")
         mojo_proc = subprocess.run(
             [bench_bin],
             cwd=repo_root,
+            env=run_env,
             capture_output=True,
             text=True,
             check=True,
@@ -113,6 +155,8 @@ def main():
         f"- **OS:** {platform.system()} {platform.release()} ({platform.machine()})"
     )
     print(f"- **Mojo:** {_mojo_version()}")
+    backend = "CBLAS (-D MAGMA_BLAS=1)" if args.blas else "Pure Mojo"
+    print(f"- **Backend:** {backend}")
     print(
         f"- **PyTorch:** {torch.__version__} (CPU threads: {torch.get_num_threads()})\n"
     )
