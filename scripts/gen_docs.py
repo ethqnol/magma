@@ -520,7 +520,9 @@ def generate_package(
     )
 
     modules = pkg.get("modules", [])
-    subpackages = pkg.get("packages", [])
+    subpackages = [
+        p for p in pkg.get("packages", []) if p.get("name") != "__pycache__"
+    ]
 
     init_mod = next((m for m in modules if m.get("name") == "__init__"), None)
     regular_mods = [m for m in modules if m.get("name") != "__init__"]
