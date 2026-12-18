@@ -148,6 +148,7 @@ pixi run test-mojo           # Pure-Mojo unit tests
 pixi run test-python         # PyTorch / NumPy parity tests
 pixi run check               # Run format-check + full test suite
 pixi run bench               # Run Mojo vs. PyTorch CPU microbenchmarks
+pixi run bench-blas          # Run microbenchmarks with opt-in CBLAS (-D MAGMA_BLAS=1)
 
 # Optional worker concurrency flags:
 mojo run scripts/run_tests.mojo -j 4
@@ -200,7 +201,8 @@ For detailed milestones (`v0.2.0`–`v0.4.0+`), file-level deliverables, scope t
 - [x] Zero-allocation in-place gradient accumulation across unary, binary, ternary, dynamic, conv, pool, and matmul backward passes
 - [x] Generalized N-dimensional batched `DOT` with batch-prefix broadcasting
 - [x] Multi-dtype support (`float16`, `bfloat16`, `float64`) and integer index tensors (`int32`, `int64`, `bool`)
-- [ ] Compile-time graph optimization passes (dead-node elimination, op fusion, and static buffer liveness reuse)
+- [x] Compile-time graph optimization passes (dead-node elimination, op fusion, and static buffer liveness reuse)
+- [x] Opt-in compile-time CBLAS GEMM backend (`-D MAGMA_BLAS=1`) with pure-Mojo default
 - [ ] GPU kernel backend alongside CPU SIMD kernels
 
 ### Layers & Architectures
@@ -228,7 +230,7 @@ For detailed milestones (`v0.2.0`–`v0.4.0+`), file-level deliverables, scope t
 - [ ] Comprehensive Google-style docstrings across all public structs, traits, functions, and methods (`Parameters`, `Args`, `Returns`, `Raises`, `Examples`, and LaTeX math)
 - [x] Auto-generated API reference documentation site built from source docstrings (Docusaurus + `mojo doc` + KaTeX)
 - [ ] Expanded ONNX import/export operator coverage for normalization and attention graphs
-- [ ] Reproducible microbenchmark suite for GEMM, Conv2D, and end-to-end training throughput
+- [x] Reproducible microbenchmark suite for GEMM, Conv2D, and end-to-end training throughput
 
 ---
 

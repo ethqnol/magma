@@ -149,20 +149,20 @@ self-contained PRs with minimal ambiguity.
     register-tiled FMA accumulation in `magma/autograd/ops/matmul.mojo`
     (supporting `float32`, `float64`, `float16`, `bfloat16` across `linux-64`
     and `osx-arm64`) to close the remaining large-GEMM gap vs vendor BLAS.
-  - **`Conv2d` workspace reuse & direct/blocked kernels:** Reuse `im2col`/
-    `col2im` scratch buffers across calls (or add direct/blocked `Conv2d`
-    kernels) to eliminate per-call allocation and scatter/gather overhead.
+  - **`Conv2d` workspace reuse & direct/blocked kernels:** Border-only
+    `im2col` zeroing, `1x1` zero-copy fast path, uninitialized batch scratch
+    reuse, and parallel `grad_kernel` are shipped; direct/blocked spatial
+    `Conv2d` kernels remain future work.
 - **Optional compile-time CBLAS backend (`-D MAGMA_BLAS=1`, shipped):**
   - Gate `external_call["cblas_sgemm", ...]` / `external_call["cblas_dgemm", ...]`
-    behind `comptime if is_defined["MAGMA_BLAS"]()` in
+    behind `get_defined_int["MAGMA_BLAS", 0]() != 0` in
     `magma/autograd/ops/matmul.mojo`.
-  - Dispatch only for `float32`/`float64` GEMMs above a FLOP threshold
-    (keeping small GEMMs on the serial Mojo path, `float16`/`bfloat16` on pure
-    Mojo, and guarding against nested threading inside `parallelize` loops).
-  - Document opt-in linker flags (`-D MAGMA_BLAS=1 -Xlinker -L$CONDA_PREFIX/lib
-    -Xlinker -lcblas` on Linux; `-D MAGMA_BLAS=1 -Xlinker -framework -Xlinker
-    Accelerate` on macOS) and verify parity and speedups via `pixi run test`
-    and `pixi run bench`.
+  - Dispatches for `float32`/`float64` GEMMs above `BLAS_GEMM_FLOPS`
+    (keeping small GEMMs on pure Mojo and `float16`/`bfloat16` on pure Mojo).
+  - Enabled via `pixi run bench-blas` (sets `OPENBLAS_NUM_THREADS=1` to avoid
+    thread-pool contention with MAX's `parallelize` runtime, and links
+    `$CONDA_PREFIX/lib/libcblas.so` directly with `-rpath` on Linux or
+    `-framework Accelerate` on macOS).
 
 ### Documentation & Interop
 - **Docstring Coverage** (`Good First Issue`): Complete Google-style docstrings

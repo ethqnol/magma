@@ -318,7 +318,6 @@ def dot_2d[
 ):
     comptime if (
         USE_MAGMA_BLAS
-        and parallel
         and (dt == DType.float32 or dt == DType.float64)
         and M > 0
         and N > 0
@@ -401,7 +400,6 @@ def dot_2d_transpose_t2[
     """Compute C = A @ B^T where A is (M, K), B is (N, K), and C is (M, N)."""
     comptime if (
         USE_MAGMA_BLAS
-        and parallel
         and (dt == DType.float32 or dt == DType.float64)
         and M > 0
         and N > 0
@@ -475,7 +473,6 @@ def dot_2d_transpose_t1[
     """Compute C = A^T @ B where A is (K, M), B is (K, N), and C is (M, N)."""
     comptime if (
         USE_MAGMA_BLAS
-        and parallel
         and (dt == DType.float32 or dt == DType.float64)
         and M > 0
         and N > 0

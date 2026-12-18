@@ -70,7 +70,6 @@ def _im2col_batch[
     comptime k_col = in_c * k_x * k_y
     comptime s_out = out_x * out_y
     comptime in_ch_stride = in_x * in_y
-    unsafe_memset_zero(col_ptr, k_col * s_out)
 
     for ch in range(in_c):
         var in_ch_base = ch * in_ch_stride
@@ -80,14 +79,21 @@ def _im2col_batch[
                 var col_row = (col_ch_base + kx * k_y + ky) * s_out
                 for ux in range(out_x):
                     var ix = ux * stride_x - pad_x + kx * dil_x
+                    var col_ux_base = col_row + ux * out_y
                     if ix < 0 or ix >= in_x:
+                        unsafe_memset_zero(
+                            col_ptr.unsafe_offset(col_ux_base), out_y
+                        )
                         continue
                     var in_row_base = in_ch_base + ix * in_y
-                    var col_ux_base = col_row + ux * out_y
                     comptime if stride_y == 1 and dil_y == 1:
                         var y_shift = ky - pad_y
                         var uy_min = max(0, -y_shift)
                         var uy_max = min(out_y, in_y - y_shift)
+                        if uy_min > 0:
+                            unsafe_memset_zero(
+                                col_ptr.unsafe_offset(col_ux_base), uy_min
+                            )
                         if uy_min < uy_max:
                             unsafe_memcpy(
                                 dest=col_ptr.unsafe_offset(
@@ -98,14 +104,18 @@ def _im2col_batch[
                                 ),
                                 count=uy_max - uy_min,
                             )
+                        if uy_max < out_y:
+                            unsafe_memset_zero(
+                                col_ptr.unsafe_offset(col_ux_base + uy_max),
+                                out_y - uy_max,
+                            )
                     else:
                         for uy in range(out_y):
                             var iy = uy * stride_y - pad_y + ky * dil_y
-                            if iy >= 0 and iy < in_y:
-                                col_ptr.unsafe_store(
-                                    col_ux_base + uy,
-                                    in_ptr[unsafe_offset=in_row_base + iy],
-                                )
+                            var val = in_ptr[
+                                unsafe_offset=in_row_base + iy
+                            ] if (iy >= 0 and iy < in_y) else Scalar[dt](0)
+                            col_ptr.unsafe_store(col_ux_base + uy, val)
 
 
 @always_inline
@@ -249,52 +259,26 @@ struct CONV2D:
         comptime s_out = out_x * out_y
         comptime in_batch_stride = in_channels * in_x * in_y
         comptime out_batch_stride = out_channels * s_out
+        comptime col_size = k_col * s_out
         comptime flops = batch_size * out_channels * s_out * k_col
         comptime width = nelts_of[dt]()
+        comptime is_pointwise_1x1 = (
+            k_x == 1
+            and k_y == 1
+            and padding_x == 0
+            and padding_y == 0
+            and stride_x == 1
+            and stride_y == 1
+        )
 
         var inputs_ptr = inputs.data()
         var kernel_ptr = kernel.data()
         var bias_ptr = bias.data()
         var outputs_ptr = outputs.data()
 
-        def run_batch[
-            inner_par: Bool
-        ](
-            batch: Int,
-            col_ptr: MutPointer[Scalar[dt], _],
-            inputs_p: ImmPointer[Scalar[dt], _],
-            kernel_p: ImmPointer[Scalar[dt], _],
-            bias_p: ImmPointer[Scalar[dt], _],
-            outputs_p: MutPointer[Scalar[dt], _],
+        def add_bias(
+            out_b: MutPointer[Scalar[dt], _], bias_p: ImmPointer[Scalar[dt], _]
         ):
-            var in_b = inputs_p.unsafe_offset(batch * in_batch_stride)
-            var out_b = outputs_p.unsafe_offset(batch * out_batch_stride)
-            _im2col_batch[
-                dt,
-                in_channels,
-                in_x,
-                in_y,
-                k_x,
-                k_y,
-                out_x,
-                out_y,
-                padding_x,
-                padding_y,
-                stride_x,
-                stride_y,
-                dilation_x,
-                dilation_y,
-            ](col_ptr, in_b)
-
-            dot_2d[
-                out_channels,
-                s_out,
-                k_col,
-                accumulate=False,
-                parallel=inner_par,
-                dt=dt,
-            ](out_b, kernel_p, col_ptr)
-
             for ch in range(out_channels):
                 var row_ptr = out_b.unsafe_offset(ch * s_out)
                 var b_val = bias_p[unsafe_offset=ch]
@@ -306,36 +290,127 @@ struct CONV2D:
 
                 vectorize[width](s_out, add_b)
 
-        comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
+        comptime if is_pointwise_1x1:
+            comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
 
-            def batch_work(
-                batch: Int,
-            ) {imm inputs_ptr, imm kernel_ptr, imm bias_ptr, imm outputs_ptr}:
-                var col = List[Scalar[dt]](
-                    length=k_col * s_out, fill=Scalar[dt](0)
-                )
-                run_batch[False](
-                    batch,
-                    col.unsafe_ptr(),
-                    inputs_ptr,
-                    kernel_ptr,
-                    bias_ptr,
-                    outputs_ptr,
-                )
+                def batch_1x1(
+                    batch: Int,
+                ) {
+                    imm inputs_ptr,
+                    imm kernel_ptr,
+                    imm bias_ptr,
+                    imm outputs_ptr,
+                }:
+                    var in_b = inputs_ptr.unsafe_offset(batch * in_batch_stride)
+                    var out_b = outputs_ptr.unsafe_offset(
+                        batch * out_batch_stride
+                    )
+                    dot_2d[
+                        out_channels,
+                        s_out,
+                        k_col,
+                        accumulate=False,
+                        parallel=False,
+                        dt=dt,
+                    ](out_b, kernel_ptr, in_b)
+                    add_bias(out_b, bias_ptr)
 
-            parallelize(batch_work, batch_size)
+                parallelize(batch_1x1, batch_size)
+            else:
+                for batch in range(batch_size):
+                    var in_b = inputs_ptr.unsafe_offset(batch * in_batch_stride)
+                    var out_b = outputs_ptr.unsafe_offset(
+                        batch * out_batch_stride
+                    )
+                    dot_2d[
+                        out_channels,
+                        s_out,
+                        k_col,
+                        accumulate=False,
+                        parallel=True,
+                        dt=dt,
+                    ](out_b, kernel_ptr, in_b)
+                    add_bias(out_b, bias_ptr)
         else:
-            var col = List[Scalar[dt]](length=k_col * s_out, fill=Scalar[dt](0))
-            var col_ptr = col.unsafe_ptr()
-            for batch in range(batch_size):
-                run_batch[True](
-                    batch,
-                    col_ptr,
-                    inputs_ptr,
-                    kernel_ptr,
-                    bias_ptr,
-                    outputs_ptr,
+
+            def run_batch[
+                inner_par: Bool
+            ](
+                batch: Int,
+                col_ptr: MutPointer[Scalar[dt], _],
+                inputs_p: ImmPointer[Scalar[dt], _],
+                kernel_p: ImmPointer[Scalar[dt], _],
+                bias_p: ImmPointer[Scalar[dt], _],
+                outputs_p: MutPointer[Scalar[dt], _],
+            ):
+                var in_b = inputs_p.unsafe_offset(batch * in_batch_stride)
+                var out_b = outputs_p.unsafe_offset(batch * out_batch_stride)
+                _im2col_batch[
+                    dt,
+                    in_channels,
+                    in_x,
+                    in_y,
+                    k_x,
+                    k_y,
+                    out_x,
+                    out_y,
+                    padding_x,
+                    padding_y,
+                    stride_x,
+                    stride_y,
+                    dilation_x,
+                    dilation_y,
+                ](col_ptr, in_b)
+
+                dot_2d[
+                    out_channels,
+                    s_out,
+                    k_col,
+                    accumulate=False,
+                    parallel=inner_par,
+                    dt=dt,
+                ](out_b, kernel_p, col_ptr)
+                add_bias(out_b, bias_p)
+
+            comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
+                var col_all = List[Scalar[dt]](
+                    unsafe_uninit_length=batch_size * col_size
                 )
+                var col_all_ptr = col_all.unsafe_ptr()
+
+                def batch_work(
+                    batch: Int,
+                ) {
+                    imm col_all_ptr,
+                    imm inputs_ptr,
+                    imm kernel_ptr,
+                    imm bias_ptr,
+                    imm outputs_ptr,
+                }:
+                    run_batch[False](
+                        batch,
+                        col_all_ptr.unsafe_offset(batch * col_size),
+                        inputs_ptr,
+                        kernel_ptr,
+                        bias_ptr,
+                        outputs_ptr,
+                    )
+
+                parallelize(batch_work, batch_size)
+                _ = col_all^
+            else:
+                var col = List[Scalar[dt]](unsafe_uninit_length=col_size)
+                var col_ptr = col.unsafe_ptr()
+                for batch in range(batch_size):
+                    run_batch[True](
+                        batch,
+                        col_ptr,
+                        inputs_ptr,
+                        kernel_ptr,
+                        bias_ptr,
+                        outputs_ptr,
+                    )
+                _ = col^
 
     @staticmethod
     def backward[
@@ -384,8 +459,18 @@ struct CONV2D:
         comptime s_out = out_x * out_y
         comptime in_batch_stride = in_channels * in_x * in_y
         comptime out_batch_stride = out_channels * s_out
+        comptime col_size = k_col * s_out
+        comptime dw_size = out_channels * k_col
         comptime flops = batch_size * out_channels * s_out * k_col
         comptime acc_dt = accum_dtype[dt]()
+        comptime is_pointwise_1x1 = (
+            k_x == 1
+            and k_y == 1
+            and padding_0 == 0
+            and padding_1 == 0
+            and stride_0 == 1
+            and stride_1 == 1
+        )
 
         var res_ptr = grad.data()
         var ug_ptr = ug.data()
@@ -393,96 +478,252 @@ struct CONV2D:
         comptime if tensor_id == 0:
             var kernel_ptr = kernel.data()
 
-            def run_dx_batch[
-                inner_par: Bool
-            ](
-                batch: Int,
-                dcol_ptr: MutPointer[Scalar[dt], _],
-                gx_base: MutPointer[Scalar[dt], _],
-                ug_base: ImmPointer[Scalar[dt], _],
-                kern_p: ImmPointer[Scalar[dt], _],
-            ):
-                var ug_b = ug_base.unsafe_offset(batch * out_batch_stride)
-                var gx_b = gx_base.unsafe_offset(batch * in_batch_stride)
-                dot_2d_transpose_t1[
-                    k_col,
-                    s_out,
-                    out_channels,
-                    accumulate=False,
-                    parallel=inner_par,
-                    dt=dt,
-                ](dcol_ptr, kern_p, ug_b)
-                _col2im_batch[
-                    dt,
-                    in_channels,
-                    in_x,
-                    in_y,
-                    k_x,
-                    k_y,
-                    out_x,
-                    out_y,
-                    padding_0,
-                    padding_1,
-                    stride_0,
-                    stride_1,
-                    dilation_0,
-                    dilation_1,
-                ](gx_b, dcol_ptr)
+            comptime if is_pointwise_1x1:
+                comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
 
-            comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
+                    def dx_1x1(
+                        batch: Int,
+                    ) {imm res_ptr, imm ug_ptr, imm kernel_ptr}:
+                        var ug_b = ug_ptr.unsafe_offset(
+                            batch * out_batch_stride
+                        )
+                        var gx_b = res_ptr.unsafe_offset(
+                            batch * in_batch_stride
+                        )
+                        dot_2d_transpose_t1[
+                            k_col,
+                            s_out,
+                            out_channels,
+                            accumulate=True,
+                            parallel=False,
+                            dt=dt,
+                        ](gx_b, kernel_ptr, ug_b)
 
-                def dx_work(
-                    batch: Int,
-                ) {imm res_ptr, imm ug_ptr, imm kernel_ptr}:
-                    var dcol = List[Scalar[dt]](
-                        length=k_col * s_out, fill=Scalar[dt](0)
-                    )
-                    run_dx_batch[False](
-                        batch, dcol.unsafe_ptr(), res_ptr, ug_ptr, kernel_ptr
-                    )
-
-                parallelize(dx_work, batch_size)
+                    parallelize(dx_1x1, batch_size)
+                else:
+                    for batch in range(batch_size):
+                        var ug_b = ug_ptr.unsafe_offset(
+                            batch * out_batch_stride
+                        )
+                        var gx_b = res_ptr.unsafe_offset(
+                            batch * in_batch_stride
+                        )
+                        dot_2d_transpose_t1[
+                            k_col,
+                            s_out,
+                            out_channels,
+                            accumulate=True,
+                            parallel=True,
+                            dt=dt,
+                        ](gx_b, kernel_ptr, ug_b)
             else:
-                var dcol = List[Scalar[dt]](
-                    length=k_col * s_out, fill=Scalar[dt](0)
-                )
-                var dcol_ptr = dcol.unsafe_ptr()
-                for batch in range(batch_size):
-                    run_dx_batch[True](
-                        batch, dcol_ptr, res_ptr, ug_ptr, kernel_ptr
+
+                def run_dx_batch[
+                    inner_par: Bool
+                ](
+                    batch: Int,
+                    dcol_ptr: MutPointer[Scalar[dt], _],
+                    gx_base: MutPointer[Scalar[dt], _],
+                    ug_base: ImmPointer[Scalar[dt], _],
+                    kern_p: ImmPointer[Scalar[dt], _],
+                ):
+                    var ug_b = ug_base.unsafe_offset(batch * out_batch_stride)
+                    var gx_b = gx_base.unsafe_offset(batch * in_batch_stride)
+                    dot_2d_transpose_t1[
+                        k_col,
+                        s_out,
+                        out_channels,
+                        accumulate=False,
+                        parallel=inner_par,
+                        dt=dt,
+                    ](dcol_ptr, kern_p, ug_b)
+                    _col2im_batch[
+                        dt,
+                        in_channels,
+                        in_x,
+                        in_y,
+                        k_x,
+                        k_y,
+                        out_x,
+                        out_y,
+                        padding_0,
+                        padding_1,
+                        stride_0,
+                        stride_1,
+                        dilation_0,
+                        dilation_1,
+                    ](gx_b, dcol_ptr)
+
+                comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
+                    var dcol_all = List[Scalar[dt]](
+                        unsafe_uninit_length=batch_size * col_size
                     )
+                    var dcol_all_ptr = dcol_all.unsafe_ptr()
+
+                    def dx_work(
+                        batch: Int,
+                    ) {
+                        imm dcol_all_ptr,
+                        imm res_ptr,
+                        imm ug_ptr,
+                        imm kernel_ptr,
+                    }:
+                        run_dx_batch[False](
+                            batch,
+                            dcol_all_ptr.unsafe_offset(batch * col_size),
+                            res_ptr,
+                            ug_ptr,
+                            kernel_ptr,
+                        )
+
+                    parallelize(dx_work, batch_size)
+                    _ = dcol_all^
+                else:
+                    var dcol = List[Scalar[dt]](unsafe_uninit_length=col_size)
+                    var dcol_ptr = dcol.unsafe_ptr()
+                    for batch in range(batch_size):
+                        run_dx_batch[True](
+                            batch, dcol_ptr, res_ptr, ug_ptr, kernel_ptr
+                        )
+                    _ = dcol^
 
         elif tensor_id == 1:
             var inputs_ptr = inputs.data()
-            var col = List[Scalar[dt]](length=k_col * s_out, fill=Scalar[dt](0))
-            var col_ptr = col.unsafe_ptr()
-            for batch in range(batch_size):
-                var in_b = inputs_ptr.unsafe_offset(batch * in_batch_stride)
-                var ug_b = ug_ptr.unsafe_offset(batch * out_batch_stride)
-                _im2col_batch[
-                    dt,
-                    in_channels,
-                    in_x,
-                    in_y,
-                    k_x,
-                    k_y,
-                    out_x,
-                    out_y,
-                    padding_0,
-                    padding_1,
-                    stride_0,
-                    stride_1,
-                    dilation_0,
-                    dilation_1,
-                ](col_ptr, in_b)
-                dot_2d_transpose_t2[
-                    out_channels,
-                    k_col,
-                    s_out,
-                    accumulate=True,
-                    parallel=True,
-                    dt=dt,
-                ](res_ptr, ug_b, col_ptr)
+            comptime if batch_size >= 2 and flops >= PARALLEL_GEMM_FLOPS:
+                var dw_all = List[Scalar[dt]](
+                    unsafe_uninit_length=batch_size * dw_size
+                )
+                var dw_all_ptr = dw_all.unsafe_ptr()
+
+                comptime if is_pointwise_1x1:
+
+                    def dw_1x1(
+                        batch: Int,
+                    ) {imm dw_all_ptr, imm inputs_ptr, imm ug_ptr}:
+                        var in_b = inputs_ptr.unsafe_offset(
+                            batch * in_batch_stride
+                        )
+                        var ug_b = ug_ptr.unsafe_offset(
+                            batch * out_batch_stride
+                        )
+                        dot_2d_transpose_t2[
+                            out_channels,
+                            k_col,
+                            s_out,
+                            accumulate=False,
+                            parallel=False,
+                            dt=dt,
+                        ](dw_all_ptr.unsafe_offset(batch * dw_size), ug_b, in_b)
+
+                    parallelize(dw_1x1, batch_size)
+                else:
+                    var col_all = List[Scalar[dt]](
+                        unsafe_uninit_length=batch_size * col_size
+                    )
+                    var col_all_ptr = col_all.unsafe_ptr()
+
+                    def dw_work(
+                        batch: Int,
+                    ) {
+                        imm dw_all_ptr,
+                        imm col_all_ptr,
+                        imm inputs_ptr,
+                        imm ug_ptr,
+                    }:
+                        var in_b = inputs_ptr.unsafe_offset(
+                            batch * in_batch_stride
+                        )
+                        var ug_b = ug_ptr.unsafe_offset(
+                            batch * out_batch_stride
+                        )
+                        var col_b = col_all_ptr.unsafe_offset(batch * col_size)
+                        _im2col_batch[
+                            dt,
+                            in_channels,
+                            in_x,
+                            in_y,
+                            k_x,
+                            k_y,
+                            out_x,
+                            out_y,
+                            padding_0,
+                            padding_1,
+                            stride_0,
+                            stride_1,
+                            dilation_0,
+                            dilation_1,
+                        ](col_b, in_b)
+                        dot_2d_transpose_t2[
+                            out_channels,
+                            k_col,
+                            s_out,
+                            accumulate=False,
+                            parallel=False,
+                            dt=dt,
+                        ](
+                            dw_all_ptr.unsafe_offset(batch * dw_size),
+                            ug_b,
+                            col_b,
+                        )
+
+                    parallelize(dw_work, batch_size)
+                    _ = col_all^
+
+                for batch in range(batch_size):
+                    var dw_b = dw_all_ptr.unsafe_offset(batch * dw_size)
+
+                    def acc_dw[w: Int](idx: Int) {imm res_ptr, imm dw_b}:
+                        res_ptr.unsafe_store(
+                            idx,
+                            res_ptr.unsafe_load[width=w](idx)
+                            + dw_b.unsafe_load[width=w](idx),
+                        )
+
+                    vectorize[nelts_of[dt]()](dw_size, acc_dw)
+                _ = dw_all^
+            elif is_pointwise_1x1:
+                for batch in range(batch_size):
+                    var in_b = inputs_ptr.unsafe_offset(batch * in_batch_stride)
+                    var ug_b = ug_ptr.unsafe_offset(batch * out_batch_stride)
+                    dot_2d_transpose_t2[
+                        out_channels,
+                        k_col,
+                        s_out,
+                        accumulate=True,
+                        parallel=True,
+                        dt=dt,
+                    ](res_ptr, ug_b, in_b)
+            else:
+                var col = List[Scalar[dt]](unsafe_uninit_length=col_size)
+                var col_ptr = col.unsafe_ptr()
+                for batch in range(batch_size):
+                    var in_b = inputs_ptr.unsafe_offset(batch * in_batch_stride)
+                    var ug_b = ug_ptr.unsafe_offset(batch * out_batch_stride)
+                    _im2col_batch[
+                        dt,
+                        in_channels,
+                        in_x,
+                        in_y,
+                        k_x,
+                        k_y,
+                        out_x,
+                        out_y,
+                        padding_0,
+                        padding_1,
+                        stride_0,
+                        stride_1,
+                        dilation_0,
+                        dilation_1,
+                    ](col_ptr, in_b)
+                    dot_2d_transpose_t2[
+                        out_channels,
+                        k_col,
+                        s_out,
+                        accumulate=True,
+                        parallel=True,
+                        dt=dt,
+                    ](res_ptr, ug_b, col_ptr)
+                _ = col^
 
         else:
 
