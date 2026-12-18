@@ -13,6 +13,8 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
     """Enable static activation buffer liveness analysis and slot reuse."""
     var inference_only: Bool
     """Skip backward buffer pinning and grad allocation for inference."""
+    var fuse_ops: Bool
+    """Fuse supported operator patterns (`DOT+ADD`, softmax, `ADD+Norm`)."""
 
     def __init__(
         out self,
@@ -22,6 +24,7 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
         schedule_inference_first: Bool = True,
         reuse_buffers: Bool = True,
         inference_only: Bool = False,
+        fuse_ops: Bool = True,
     ):
         """Construct compile pass options with safe defaults enabled."""
         self.validate = validate
@@ -30,6 +33,7 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
         self.schedule_inference_first = schedule_inference_first
         self.reuse_buffers = reuse_buffers
         self.inference_only = inference_only
+        self.fuse_ops = fuse_ops
 
     def __eq__(self, other: Self) -> Bool:
         return (
@@ -39,6 +43,7 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
             and self.schedule_inference_first == other.schedule_inference_first
             and self.reuse_buffers == other.reuse_buffers
             and self.inference_only == other.inference_only
+            and self.fuse_ops == other.fuse_ops
         )
 
     def write_to(self, mut writer: Some[Writer]):
@@ -56,6 +61,8 @@ struct CompileOptions(Equatable, TrivialRegisterPassable, Writable):
             self.reuse_buffers,
             ", inference_only=",
             self.inference_only,
+            ", fuse_ops=",
+            self.fuse_ops,
             ")",
         )
 
@@ -91,6 +98,8 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
     """Total activation buffer bytes prior to buffer reuse."""
     var activation_bytes_after: Int
     """Total activation buffer bytes remaining after buffer reuse."""
+    var fused_ops: Int
+    """Number of operator fusion rewrites applied during compilation."""
 
     def __init__(
         out self,
@@ -108,6 +117,7 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
         reused_buffers: Int = 0,
         activation_bytes_before: Int = 0,
         activation_bytes_after: Int = 0,
+        fused_ops: Int = 0,
     ):
         """Construct compile statistics (defaults to uncompiled zeros)."""
         self.compiled = compiled
@@ -124,6 +134,7 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
         self.reused_buffers = reused_buffers
         self.activation_bytes_before = activation_bytes_before
         self.activation_bytes_after = activation_bytes_after
+        self.fused_ops = fused_ops
 
     def __eq__(self, other: Self) -> Bool:
         return (
@@ -141,6 +152,7 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
             and self.reused_buffers == other.reused_buffers
             and self.activation_bytes_before == other.activation_bytes_before
             and self.activation_bytes_after == other.activation_bytes_after
+            and self.fused_ops == other.fused_ops
         )
 
     def write_to(self, mut writer: Some[Writer]):
@@ -156,6 +168,8 @@ struct CompileStats(Equatable, TrivialRegisterPassable, Writable):
             self.nodes_after,
             ", removed_nodes=",
             self.removed_nodes,
+            ", fused=",
+            self.fused_ops,
             ", params=",
             self.params_before,
             "->",

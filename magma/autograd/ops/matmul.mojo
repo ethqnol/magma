@@ -471,3 +471,180 @@ def batched_dot_backward[
                         t1_ptr.unsafe_offset(b1_idx * M * K),
                         ug_ptr.unsafe_offset(b * M * N),
                     )
+
+
+@always_inline
+def calculate_block_bias[
+    M: Int,
+    N: Int,
+    K: Int,
+    BLOCK_M: Int,
+    BLOCK_N: Int,
+    nelts: Int,
+    dt: DType = dtype,
+](
+    res: MutPointer[Scalar[dt], _],
+    t1: ImmPointer[Scalar[dt], _],
+    t2: ImmPointer[Scalar[dt], _],
+    bias: ImmPointer[Scalar[dt], _],
+    bm: Int,
+    bn: Int,
+):
+    """Compute a `BLOCK_M x BLOCK_N` matmul tile with 1D bias epilogue."""
+    comptime acc_dt = accum_dtype[dt]()
+    var acc = unsafe_stack_allocation[BLOCK_M * BLOCK_N, Scalar[acc_dt]]()
+    unsafe_memset_zero(acc, BLOCK_M * BLOCK_N)
+
+    for k in range(K):
+        comptime for m in range(BLOCK_M):
+
+            def inner_n[
+                w: Int
+            ](n: Int) {imm acc, imm t1, imm t2, imm bm, imm bn, imm k}:
+                acc.unsafe_store(
+                    m * BLOCK_N + n,
+                    SIMD[acc_dt, w](
+                        t1[unsafe_offset=(bm + m) * K + k].cast[acc_dt]()
+                    ).fma(
+                        t2.unsafe_load[width=w](k * N + (bn + n)).cast[
+                            acc_dt
+                        ](),
+                        acc.unsafe_load[width=w](m * BLOCK_N + n),
+                    ),
+                )
+
+            vectorize[nelts](BLOCK_N, inner_n)
+
+    for m in range(BLOCK_M):
+
+        def vec_store[
+            w: Int
+        ](n: Int) {imm res, imm acc, imm bias, imm bm, imm bn, imm m}:
+            var sum_v = (
+                acc.unsafe_load[width=w](m * BLOCK_N + n)
+                + bias.unsafe_load[width=w](bn + n).cast[acc_dt]()
+            )
+            res.unsafe_store((bm + m) * N + (bn + n), sum_v.cast[dt]())
+
+        vectorize[nelts](BLOCK_N, vec_store)
+
+
+@always_inline
+def dot_2d_bias[
+    M: Int,
+    N: Int,
+    K: Int,
+    parallel: Bool = True,
+    dt: DType = dtype,
+](
+    res: MutPointer[Scalar[dt], _],
+    t1: ImmPointer[Scalar[dt], _],
+    t2: ImmPointer[Scalar[dt], _],
+    bias: ImmPointer[Scalar[dt], _],
+):
+    """Compute `res = t1 @ t2 + bias` for 2D inputs and 1D bias."""
+    comptime nelts = simd_width_of[dt]()
+    comptime BLOCK_N = 8 * 2
+    comptime BLOCK_M = 6
+
+    comptime BLOCK_N_REMAINDER = N % BLOCK_N
+    comptime BLOCK_M_REMAINDER = M % BLOCK_M
+
+    comptime if M // BLOCK_M > 0:
+
+        def bm_par(m_outer: Int) {imm res, imm t1, imm t2, imm bias}:
+            var bm = m_outer * BLOCK_M
+
+            for n_outer in range(0, N // BLOCK_N):
+                var bn = n_outer * BLOCK_N
+                calculate_block_bias[M, N, K, BLOCK_M, BLOCK_N, nelts, dt](
+                    res, t1, t2, bias, bm, bn
+                )
+
+            comptime if BLOCK_N_REMAINDER > 0:
+                var bn = N - BLOCK_N_REMAINDER
+                calculate_block_bias[
+                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, dt
+                ](res, t1, t2, bias, bm, bn)
+
+        comptime if parallel:
+            parallelize(bm_par, M // BLOCK_M)
+        else:
+            for m_outer in range(0, M // BLOCK_M):
+                bm_par(m_outer)
+
+    comptime if BLOCK_M_REMAINDER > 0:
+        var bm = M - BLOCK_M_REMAINDER
+
+        for n_outer in range(0, N // BLOCK_N):
+            var bn = n_outer * BLOCK_N
+            calculate_block_bias[
+                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, dt
+            ](res, t1, t2, bias, bm, bn)
+
+        comptime if BLOCK_N_REMAINDER > 0:
+            var bn = N - BLOCK_N_REMAINDER
+            calculate_block_bias[
+                M, N, K, BLOCK_M_REMAINDER, BLOCK_N_REMAINDER, nelts, dt
+            ](res, t1, t2, bias, bm, bn)
+
+
+@always_inline
+def batched_dot_bias[
+    dt: DType, //, t1_shape: TensorShape, t2_shape: TensorShape
+](
+    res: MutTensorView[dt, _],
+    t1: ImmTensorView[dt, _],
+    t2: ImmTensorView[dt, _],
+    bias: ImmTensorView[dt, _],
+):
+    """Compute 2D or batched `t1 @ t2 + bias` with fused bias epilogue."""
+    comptime if t2_shape.rank() == 2:
+        comptime K = t1_shape[t1_shape.rank() - 1]
+        comptime M_total = t1_shape.num_elements() // K
+        comptime N = t2_shape[1]
+        dot_2d_bias[M_total, N, K, parallel=True, dt=dt](
+            res.data(), t1.data(), t2.data(), bias.data()
+        )
+    else:
+        comptime b1 = batch_prefix(t1_shape)
+        comptime b2 = batch_prefix(t2_shape)
+        comptime b_out = broadcast_shapes(b1, b2)
+        comptime b_rank = b_out.rank()
+        comptime total_batches = b_out.num_elements()
+        comptime M = t1_shape[t1_shape.rank() - 2]
+        comptime K = t1_shape[t1_shape.rank() - 1]
+        comptime N = t2_shape[t2_shape.rank() - 1]
+        comptime s1 = broadcast_calculate_strides[b_rank, b1, b_out]()
+        comptime s2 = broadcast_calculate_strides[b_rank, b2, b_out]()
+
+        var res_ptr = res.data()
+        var t1_ptr = t1.data()
+        var t2_ptr = t2.data()
+        var bias_ptr = bias.data()
+
+        comptime if total_batches > 1:
+
+            def batch_fwd(
+                b: Int,
+            ) {imm res_ptr, imm t1_ptr, imm t2_ptr, imm bias_ptr}:
+                var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
+                var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
+                dot_2d_bias[M, N, K, parallel=False, dt=dt](
+                    res_ptr.unsafe_offset(b * M * N),
+                    t1_ptr.unsafe_offset(b1_idx * M * K),
+                    t2_ptr.unsafe_offset(b2_idx * K * N),
+                    bias_ptr,
+                )
+
+            parallelize(batch_fwd, total_batches)
+        else:
+            for b in range(total_batches):
+                var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
+                var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
+                dot_2d_bias[M, N, K, parallel=True, dt=dt](
+                    res_ptr.unsafe_offset(b * M * N),
+                    t1_ptr.unsafe_offset(b1_idx * M * K),
+                    t2_ptr.unsafe_offset(b2_idx * K * N),
+                    bias_ptr,
+                )

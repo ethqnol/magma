@@ -147,6 +147,7 @@ pixi run test                # Run full test suite in parallel (Mojo + Python pa
 pixi run test-mojo           # Pure-Mojo unit tests
 pixi run test-python         # PyTorch / NumPy parity tests
 pixi run check               # Run format-check + full test suite
+pixi run bench               # Run Mojo vs. PyTorch CPU microbenchmarks
 
 # Optional worker concurrency flags:
 mojo run scripts/run_tests.mojo -j 4

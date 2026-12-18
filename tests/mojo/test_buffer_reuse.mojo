@@ -116,7 +116,9 @@ def _build_transformer_graph(
 
 def test_training_buffer_reuse_transformer_parity() raises:
     comptime raw_g = _build_transformer_graph(False)
-    comptime comp_g = _build_transformer_graph(True, CompileOptions())
+    comptime comp_g = _build_transformer_graph(
+        True, CompileOptions(fuse_ops=False)
+    )
 
     comptime stats = comp_g.compile_stats
     assert_true(stats.compiled)
@@ -210,10 +212,10 @@ def _build_deep_residual_mlp(
 def test_inference_only_aggressive_reuse_parity() raises:
     comptime raw_g = _build_deep_residual_mlp(False)
     comptime train_g = _build_deep_residual_mlp(
-        True, CompileOptions(inference_only=False)
+        True, CompileOptions(inference_only=False, fuse_ops=False)
     )
     comptime inf_g = _build_deep_residual_mlp(
-        True, CompileOptions(inference_only=True)
+        True, CompileOptions(inference_only=True, fuse_ops=False)
     )
 
     assert_true(inf_g.compile_stats.inference_only)
@@ -343,7 +345,7 @@ def test_multi_output_split_concat_and_diamond_fanout() raises:
 def test_reuse_opt_out_and_idempotence() raises:
     comptime raw_g = _build_deep_residual_mlp(False)
     comptime opt_out_g = _build_deep_residual_mlp(
-        True, CompileOptions(reuse_buffers=False)
+        True, CompileOptions(reuse_buffers=False, fuse_ops=False)
     )
 
     assert_equal(opt_out_g.compile_stats.reused_buffers, 0)
@@ -365,13 +367,20 @@ def test_reuse_opt_out_and_idempotence() raises:
         len(m_opt_out.parameters.tensors), len(m_raw.parameters.tensors)
     )
 
-    # Idempotence: second compile() leaves stats and aliases identical.
+    # Idempotence: second compile() makes zero further rewrites and keeps the
+    # same node count, buffer reuse plan, and memory footprint.
     var g_idem = _build_deep_residual_mlp(False)
     g_idem.compile(CompileOptions(inference_only=True))
     var stats1 = g_idem.compile_stats
     var aliases1 = g_idem.buffer_aliases.copy()
     g_idem.compile(CompileOptions(inference_only=True))
-    assert_true(g_idem.compile_stats == stats1)
+    var stats2 = g_idem.compile_stats
+    assert_equal(stats2.fused_ops, 0)
+    assert_equal(stats2.removed_nodes, 0)
+    assert_equal(stats2.nodes_after, stats1.nodes_after)
+    assert_equal(stats2.activation_slots_after, stats1.activation_slots_after)
+    assert_equal(stats2.reused_buffers, stats1.reused_buffers)
+    assert_equal(stats2.activation_bytes_after, stats1.activation_bytes_after)
     assert_equal(len(g_idem.buffer_aliases), len(aliases1))
     for i in range(len(aliases1)):
         assert_equal(g_idem.buffer_aliases[i], aliases1[i])

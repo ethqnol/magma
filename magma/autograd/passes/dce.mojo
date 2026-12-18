@@ -3,6 +3,7 @@ from std.os import abort
 from ..node import Node
 from ..params import ParamDict
 from ..symbol import Symbol
+from .fusion import fuse_ops_parts
 from .liveness import (
     count_activation_slots_and_bytes,
     plan_activation_buffers_parts,
@@ -270,6 +271,23 @@ def run_compile_passes_parts(
         removed_nodes = counts[0]
         removed_params = counts[1]
 
+    var fused_ops = 0
+    if options.fuse_ops:
+        fused_ops = fuse_ops_parts(
+            nodes, params, outputs, loss_out, symbol_count
+        )
+        if fused_ops > 0 and options.eliminate_dead_nodes:
+            var cleanup = eliminate_dead_nodes_parts(
+                nodes,
+                params,
+                outputs,
+                loss_out,
+                symbol_count,
+                prune_unused_params=options.prune_unused_params,
+            )
+            removed_nodes += cleanup[0]
+            removed_params += cleanup[1]
+
     var inf_nodes: Int
     if options.schedule_inference_first:
         inf_nodes = schedule_inference_first_parts(
@@ -334,4 +352,5 @@ def run_compile_passes_parts(
         reused_buffers=slots_before - slots_after,
         activation_bytes_before=bytes_before,
         activation_bytes_after=bytes_after,
+        fused_ops=fused_ops,
     )

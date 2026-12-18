@@ -5,6 +5,7 @@ from .dce import (
     schedule_inference_first_parts,
     validate_graph_parts,
 )
+from .fusion import fuse_ops_parts
 from .liveness import plan_activation_buffers_parts
 from .types import CompileOptions, CompileStats
 
@@ -39,6 +40,13 @@ def schedule_inference_first(mut g: Graph) -> Int:
     """Partition `g.outputs`-reachable nodes ahead of loss-only nodes."""
     return schedule_inference_first_parts(
         g.nodes, g.outputs, g.loss_out, g.symbol_count
+    )
+
+
+def fuse_ops(mut g: Graph) -> Int:
+    """Apply compile-time operator fusion rewrites on `g`."""
+    return fuse_ops_parts(
+        g.nodes, g.params, g.outputs, g.loss_out, g.symbol_count
     )
 
 

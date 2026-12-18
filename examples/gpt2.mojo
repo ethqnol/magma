@@ -7,7 +7,7 @@ from std.time import monotonic as now
 
 import magma.nn as nn
 import magma.nn.functional as F
-from magma import Graph, OP, Symbol, Tensor, TensorShape
+from magma import CompileOptions, Graph, OP, Symbol, Tensor, TensorShape
 from magma.autograd.attributes import Attribute, AttributeVector
 from magma.nn import Module, WarmupCosineLR, optim
 from examples.gpt2_bpe import GPT2Tokenizer
@@ -284,6 +284,7 @@ def build_gpt2_graph[
     n_head: Int,
     n_embd: Int,
     with_loss: Bool,
+    compile_graph: Bool = False,
 ]() -> Graph:
     var g = Graph()
     var tokens = g.input(TensorShape(batch_size, seq_len), dtype=DType.int32)
@@ -296,6 +297,8 @@ def build_gpt2_graph[
             TensorShape(batch_size, seq_len), dtype=DType.int32
         )
         g.loss(F.cross_entropy(g, logits, targets))
+    comptime if compile_graph:
+        g.compile(CompileOptions(inference_only=not with_loss))
     return g^
 
 
@@ -356,6 +359,7 @@ def run_demo() raises:
         N_HEAD,
         N_EMBD,
         False,
+        compile_graph=True,
     ]()
 
     var model = nn.Model[train_g](seed=42)
@@ -599,7 +603,22 @@ def run_pretrained[
         n_head,
         n_embd,
         False,
+        compile_graph=True,
     ]()
+    comptime stats = infer_g.compile_stats
+    print(
+        "Compiled graph:",
+        stats.nodes_before,
+        "->",
+        stats.nodes_after,
+        "nodes |",
+        stats.fused_ops,
+        "fused ops | activations:",
+        Float64(stats.activation_bytes_before) / (1024.0 * 1024.0),
+        "->",
+        Float64(stats.activation_bytes_after) / (1024.0 * 1024.0),
+        "MB",
+    )
     var model = nn.Model[infer_g](inference_only=True, allocate_grads=False)
     var hf_names = gpt2_hf_name_map(materialize[infer_g](), n_layer)
     model.load_safetensors(weights_path, names=hf_names^, strict=True)

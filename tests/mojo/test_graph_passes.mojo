@@ -36,7 +36,7 @@ def _build_live_and_dead_graph(include_dead: Bool, compile_it: Bool) -> Graph:
 
     g.loss(F.mse_loss(g, pred, tgt))
     if compile_it:
-        g.compile()
+        g.compile(CompileOptions(fuse_ops=False))
     return g^
 
 
@@ -118,7 +118,7 @@ def _build_multi_output_graph(include_dead: Bool, compile_it: Bool) -> Graph:
         _ = F.relu(g, dead_fc(g, x))
 
     if compile_it:
-        g.compile()
+        g.compile(CompileOptions(fuse_ops=False))
     return g^
 
 
@@ -188,7 +188,7 @@ def test_dce_options_no_roots_and_idempotence() raises:
     var fc = nn.Linear(3, 2)
     _ = fc(g_empty_roots, x)
     var before_nodes = len(g_empty_roots.nodes)
-    g_empty_roots.compile()
+    g_empty_roots.compile(CompileOptions(fuse_ops=False))
     assert_equal(g_empty_roots.compile_stats.removed_nodes, 0)
     assert_equal(len(g_empty_roots.nodes), before_nodes)
 
@@ -285,7 +285,7 @@ def _build_shared_weight_graph(include_dead: Bool, compile_it: Bool) -> Graph:
         _ = g.op(OP.SUM, dead_use)
 
     if compile_it:
-        g.compile()
+        g.compile(CompileOptions(fuse_ops=False))
     return g^
 
 

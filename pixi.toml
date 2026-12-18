@@ -7,13 +7,14 @@ platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
 
 [tasks]
-format = { cmd = "mojo format -l 80 magma tests examples scripts && mblack -l 80 --include '\\.py$' magma tests examples scripts" }
-format-check = { cmd = "mblack -l 80 --check --diff --include '\\.(mojo|py)$' magma tests examples scripts" }
+format = { cmd = "mojo format -l 80 magma tests examples scripts benchmarks && mblack -l 80 --include '\\.py$' magma tests examples scripts benchmarks" }
+format-check = { cmd = "mblack -l 80 --check --diff --include '\\.(mojo|py)$' magma tests examples scripts benchmarks" }
 install-hooks = { cmd = "git config core.hooksPath .githooks" }
 test-mojo = { cmd = "mojo run scripts/run_tests.mojo --suite mojo" }
 test-python = { cmd = "mojo run scripts/run_tests.mojo --suite python" }
 test = { cmd = "mojo run scripts/run_tests.mojo --suite all" }
 check = { depends-on = ["format-check", "test"] }
+bench = { cmd = "python benchmarks/run_benchmarks.py" }
 example-housing = { cmd = "mojo run -I . examples/housing.mojo" }
 example-sin = { cmd = "mojo run -I . examples/sin_estimate.mojo" }
 example-mnist = { cmd = "mojo run -I . examples/mnist.mojo" }
