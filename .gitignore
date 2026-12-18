@@ -6,6 +6,7 @@ magma.📦
 examples/data/mnist_test.csv
 examples/data/mnist_train.csv
 examples/data/mnist_train_small.csv
+examples/data/gpt2*/
 
 output_model.onnx
 Makefile

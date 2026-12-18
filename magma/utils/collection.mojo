@@ -285,6 +285,73 @@ struct Collection(Copyable, Movable, Sized):
             total += self._slots[i].nbytes
         return total
 
+    def slot_nbytes(self, symbol: Symbol) -> Int:
+        """Return the raw byte length stored for the given symbol."""
+        var idx = self.get_index(symbol)
+        if idx < 0 or idx >= self.size:
+            abort("Symbol not found in Collection.")
+        return self._slots[idx].nbytes
+
+    def raw_bytes_ptr(
+        self, symbol: Symbol
+    ) -> ImmPointer[UInt8, origin_of(self)]:
+        """Return an immutable raw byte pointer to the given symbol's slot."""
+        var idx = self.get_index(symbol)
+        if idx < 0 or idx >= self.size:
+            abort("Symbol not found in Collection.")
+        return (
+            self._slots[idx]
+            ._alloc.unsafe_ptr()
+            .as_imm()
+            .unsafe_origin_cast[origin_of(self)]()
+        )
+
+    def copy_raw_bytes_in(
+        mut self,
+        symbol: Symbol,
+        src: ImmPointer[UInt8, _],
+        nbytes: Int,
+        expected_dt: DType,
+        expected_shape: TensorShape,
+    ) raises:
+        """Validate metadata and copy raw bytes into an existing slot."""
+        var idx = self.get_index(symbol)
+        if idx < 0 or idx >= self.size:
+            raise Error("Symbol not found in Collection.")
+        if self._slots[idx].dtype != expected_dt:
+            raise Error(
+                "Tensor DType mismatch for symbol "
+                + String(symbol.name)
+                + ": expected "
+                + String(self._slots[idx].dtype)
+                + ", got "
+                + String(expected_dt)
+            )
+        if self._slots[idx].shape != expected_shape:
+            raise Error(
+                "Tensor shape mismatch for symbol "
+                + String(symbol.name)
+                + ": expected "
+                + String(self._slots[idx].shape)
+                + ", got "
+                + String(expected_shape)
+            )
+        if nbytes != self._slots[idx].nbytes:
+            raise Error(
+                "Tensor byte size mismatch for symbol "
+                + String(symbol.name)
+                + ": expected "
+                + String(self._slots[idx].nbytes)
+                + ", got "
+                + String(nbytes)
+            )
+        if nbytes > 0:
+            unsafe_memcpy(
+                dest=self._slots[idx]._alloc.unsafe_ptr(),
+                src=src,
+                count=nbytes,
+            )
+
     def clear(mut self):
         """Clear the Collection, removing all tensors and symbols."""
         self._slots.clear()
