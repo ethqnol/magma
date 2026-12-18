@@ -3,7 +3,13 @@ from std.utils.numerics import inf
 
 from max.algorithm import parallelize
 
-from magma import ImmTensorView, MutTensorView, TensorShape, accum_dtype
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
+    TensorShape,
+    accum_dtype,
+)
 from magma.autograd.attributes import AttributeVector
 
 
@@ -75,7 +81,14 @@ struct ROPE:
                         base_idx + half_d + i, (x1 * s + x2 * c).cast[dt]()
                     )
 
-            parallelize(work, total_rows)
+            comptime if (
+                t1_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+                and total_rows >= 2
+            ):
+                parallelize(work, total_rows)
+            else:
+                for row in range(total_rows):
+                    work(row)
 
     @staticmethod
     def backward[
@@ -142,7 +155,14 @@ struct ROPE:
                     grad_ptr.unsafe_store(base_idx + i, dx1.cast[dt]())
                     grad_ptr.unsafe_store(base_idx + half_d + i, dx2.cast[dt]())
 
-            parallelize(work, total_rows)
+            comptime if (
+                t1_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+                and total_rows >= 2
+            ):
+                parallelize(work, total_rows)
+            else:
+                for row in range(total_rows):
+                    work(row)
 
 
 struct CAUSAL_MASK:
@@ -186,7 +206,14 @@ struct CAUSAL_MASK:
                             base_idx + col, t1_ptr.unsafe_load(base_idx + col)
                         )
 
-            parallelize(work, total_rows)
+            comptime if (
+                t1_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+                and total_rows >= 2
+            ):
+                parallelize(work, total_rows)
+            else:
+                for row in range(total_rows):
+                    work(row)
 
     @staticmethod
     def backward[
@@ -222,4 +249,11 @@ struct CAUSAL_MASK:
                     )
                     grad_ptr.unsafe_store(base_idx + col, acc.cast[dt]())
 
-            parallelize(work, total_rows)
+            comptime if (
+                t1_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+                and total_rows >= 2
+            ):
+                parallelize(work, total_rows)
+            else:
+                for row in range(total_rows):
+                    work(row)

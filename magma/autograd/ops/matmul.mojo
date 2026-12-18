@@ -5,7 +5,15 @@ from std.sys.info import simd_width_of
 from std.utils.index import IndexList
 from max.algorithm import parallelize
 
-from magma import ImmTensorView, MutTensorView, TensorShape, accum_dtype, dtype
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
+    PARALLEL_GEMM_FLOPS,
+    TensorShape,
+    accum_dtype,
+    dtype,
+)
 from magma.nn.tensor import MAX_RANK
 from magma.utils.tensorutils import (
     broadcast_calculate_strides,
@@ -89,7 +97,7 @@ def _transpose_2d_ptr[
 
         vectorize[nelts](cols, proc_col)
 
-    comptime if parallel:
+    comptime if parallel and rows * cols >= PARALLEL_ELEM_THRESHOLD and rows >= 2:
         parallelize(proc_row, rows)
     else:
         for i in range(rows):
@@ -135,7 +143,11 @@ def dot_2d[
                     M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
                 ](res, t1, t2, bm, bn)
 
-        comptime if parallel:
+        comptime if (
+            parallel
+            and M * N * K >= PARALLEL_GEMM_FLOPS
+            and (M // BLOCK_M) >= 2
+        ):
             parallelize(bm_par, M // BLOCK_M)
         else:
             for m_outer in range(0, M // BLOCK_M):
@@ -356,7 +368,10 @@ def batched_dot[
         var t1_ptr = t1.data()
         var t2_ptr = t2.data()
 
-        comptime if total_batches > 1:
+        comptime if (
+            total_batches > 1
+            and total_batches * M * N * K >= PARALLEL_GEMM_FLOPS
+        ):
 
             def batch_fwd(b: Int) {imm res_ptr, imm t1_ptr, imm t2_ptr}:
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
@@ -417,7 +432,11 @@ def batched_dot_backward[
         comptime if tensor_id == 0:
             var t2_ptr = t2.data()
             # Parallelize batch loop only when destination grad slices are disjoint.
-            comptime if b1 == b_out and total_batches > 1:
+            comptime if (
+                b1 == b_out
+                and total_batches > 1
+                and total_batches * M * K * N >= PARALLEL_GEMM_FLOPS
+            ):
 
                 def batch_bw_lhs(
                     b: Int,
@@ -445,7 +464,11 @@ def batched_dot_backward[
                     )
         else:
             var t1_ptr = t1.data()
-            comptime if b2 == b_out and total_batches > 1:
+            comptime if (
+                b2 == b_out
+                and total_batches > 1
+                and total_batches * M * K * N >= PARALLEL_GEMM_FLOPS
+            ):
 
                 def batch_bw_rhs(
                     b: Int,
@@ -567,7 +590,11 @@ def dot_2d_bias[
                     M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, dt
                 ](res, t1, t2, bias, bm, bn)
 
-        comptime if parallel:
+        comptime if (
+            parallel
+            and M * N * K >= PARALLEL_GEMM_FLOPS
+            and (M // BLOCK_M) >= 2
+        ):
             parallelize(bm_par, M // BLOCK_M)
         else:
             for m_outer in range(0, M // BLOCK_M):
@@ -623,7 +650,10 @@ def batched_dot_bias[
         var t2_ptr = t2.data()
         var bias_ptr = bias.data()
 
-        comptime if total_batches > 1:
+        comptime if (
+            total_batches > 1
+            and total_batches * M * N * K >= PARALLEL_GEMM_FLOPS
+        ):
 
             def batch_fwd(
                 b: Int,

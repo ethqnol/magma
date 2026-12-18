@@ -2,7 +2,13 @@ from max.algorithm import parallelize
 from std.math import exp, sqrt
 from std.os import abort
 
-from magma import ImmTensorView, MutTensorView, TensorShape, accum_dtype
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
+    TensorShape,
+    accum_dtype,
+)
 from magma.autograd.attributes import Attribute, AttributeVector
 
 from .matmul import (
@@ -154,7 +160,14 @@ struct FUSED_SOFTMAX:
                 for c in range(limit, C):
                     res_ptr.unsafe_store(base + c, zero)
 
-            parallelize(row_fw, total_rows)
+            comptime if (
+                t1_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+                and total_rows >= 2
+            ):
+                parallelize(row_fw, total_rows)
+            else:
+                for row in range(total_rows):
+                    row_fw(row)
 
     @staticmethod
     def backward[
@@ -212,7 +225,14 @@ struct FUSED_SOFTMAX:
                     var g_old = g_ptr[unsafe_offset=base + c].cast[acc_dt]()
                     g_ptr.unsafe_store(base + c, (g_old + dx).cast[dt]())
 
-            parallelize(row_bw, total_rows)
+            comptime if (
+                t1_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+                and total_rows >= 2
+            ):
+                parallelize(row_bw, total_rows)
+            else:
+                for row in range(total_rows):
+                    row_bw(row)
 
 
 struct ADD_RMSNORM:
@@ -291,7 +311,13 @@ struct ADD_RMSNORM:
                     )
                     y_ptr.unsafe_store(base + d, out_v.cast[dt]())
 
-            parallelize(row_fw, N)
+            comptime if (
+                x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+            ):
+                parallelize(row_fw, N)
+            else:
+                for n in range(N):
+                    row_fw(n)
 
     @staticmethod
     def backward_dx[
@@ -386,7 +412,13 @@ struct ADD_RMSNORM:
                                 base + d, (gb + dx_tot).cast[dt]()
                             )
 
-            parallelize(row_bw, N)
+            comptime if (
+                x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+            ):
+                parallelize(row_bw, N)
+            else:
+                for n in range(N):
+                    row_bw(n)
 
     @staticmethod
     def backward_dw[
@@ -523,7 +555,13 @@ struct ADD_LAYERNORM:
                     )
                     y_ptr.unsafe_store(base + d, out_v.cast[dt]())
 
-            parallelize(row_fw, N)
+            comptime if (
+                x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+            ):
+                parallelize(row_fw, N)
+            else:
+                for n in range(N):
+                    row_fw(n)
 
     @staticmethod
     def backward_dx[
@@ -625,7 +663,13 @@ struct ADD_LAYERNORM:
                                 base + d, (gb + dx_tot).cast[dt]()
                             )
 
-            parallelize(row_bw, N)
+            comptime if (
+                x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+            ):
+                parallelize(row_bw, N)
+            else:
+                for n in range(N):
+                    row_bw(n)
 
     @staticmethod
     def backward_params[

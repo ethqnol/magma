@@ -2,7 +2,13 @@ from max.algorithm import parallelize
 from std.math import sqrt
 from std.os import abort
 
-from magma import ImmTensorView, MutTensorView, TensorShape, accum_dtype
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
+    TensorShape,
+    accum_dtype,
+)
 from magma.autograd.attributes import Attribute, AttributeVector
 
 
@@ -113,7 +119,13 @@ struct LAYERNORM:
                     )
                     res_ptr.unsafe_store(base + d, y.cast[dt]())
 
-            parallelize(row_fw, N)
+            comptime if (
+                x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+            ):
+                parallelize(row_fw, N)
+            else:
+                for n in range(N):
+                    row_fw(n)
 
     @staticmethod
     def backward[
@@ -191,7 +203,13 @@ struct LAYERNORM:
                         var g_old = g_ptr[unsafe_offset=base + d].cast[acc_dt]()
                         g_ptr.unsafe_store(base + d, (g_old + dx).cast[dt]())
 
-                parallelize(row_bw, N)
+                comptime if (
+                    x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+                ):
+                    parallelize(row_bw, N)
+                else:
+                    for n in range(N):
+                        row_bw(n)
             elif tensor_id == 1:
                 var acc = List[Scalar[acc_dt]](
                     length=D, fill=Scalar[acc_dt](0.0)
@@ -272,7 +290,13 @@ struct RMSNORM:
                     )
                     res_ptr.unsafe_store(base + d, y.cast[dt]())
 
-            parallelize(row_fw, N)
+            comptime if (
+                x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+            ):
+                parallelize(row_fw, N)
+            else:
+                for n in range(N):
+                    row_fw(n)
 
     @staticmethod
     def backward[
@@ -341,7 +365,13 @@ struct RMSNORM:
                         var g_old = g_ptr[unsafe_offset=base + d].cast[acc_dt]()
                         g_ptr.unsafe_store(base + d, (g_old + dx).cast[dt]())
 
-                parallelize(row_bw, N)
+                comptime if (
+                    x_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and N >= 2
+                ):
+                    parallelize(row_bw, N)
+                else:
+                    for n in range(N):
+                        row_bw(n)
             else:
                 var acc = List[Scalar[acc_dt]](
                     length=D, fill=Scalar[acc_dt](0.0)

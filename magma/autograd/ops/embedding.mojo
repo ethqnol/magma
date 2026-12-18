@@ -7,6 +7,7 @@ from std.utils.index import IndexList
 from magma import (
     ImmTensorView,
     MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
     TensorShape,
     accum_dtype,
     nelts_of,
@@ -64,7 +65,11 @@ struct EMBEDDING:
                 count=D,
             )
 
-        parallelize(gather_row, N)
+        comptime if N * D >= PARALLEL_ELEM_THRESHOLD and N >= 2:
+            parallelize(gather_row, N)
+        else:
+            for i in range(N):
+                gather_row(i)
 
     @staticmethod
     def backward[

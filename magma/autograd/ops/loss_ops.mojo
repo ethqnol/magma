@@ -2,7 +2,13 @@ from max.algorithm import parallelize
 from std.math import exp, log
 from std.os import abort
 
-from magma import ImmTensorView, MutTensorView, TensorShape, accum_dtype
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
+    TensorShape,
+    accum_dtype,
+)
 
 
 struct CROSS_ENTROPY_IDX:
@@ -130,4 +136,8 @@ struct CROSS_ENTROPY_IDX:
                         (g_old + scale * (prob - target_val)).cast[F](),
                     )
 
-            parallelize(row_bw, N)
+            comptime if N * C >= PARALLEL_ELEM_THRESHOLD and N >= 2:
+                parallelize(row_bw, N)
+            else:
+                for n in range(N):
+                    row_bw(n)
