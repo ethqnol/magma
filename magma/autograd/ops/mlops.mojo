@@ -7,6 +7,7 @@ from max.algorithm import parallelize
 from magma import (
     ImmTensorView,
     MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
     TensorShape,
     accum_dtype,
     dtype,
@@ -694,7 +695,14 @@ struct SLICE:
                 i * orig_stride,
             )
 
-        parallelize(p_slice, first_dims)
+        if (
+            res_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD
+            and first_dims >= 2
+        ):
+            parallelize(p_slice, first_dims)
+        else:
+            for i in range(first_dims):
+                p_slice(i)
 
     @staticmethod
     def _extract_axes[

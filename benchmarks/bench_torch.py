@@ -193,15 +193,15 @@ def bench_gpt2_infer(warmup: int, iters: int):
 
 
 def main():
-    bench_gemm("gemm_32x256x256_fwd", 32, 256, 256, 3, 15)
-    bench_gemm("gemm_64x768x768_fwd", 64, 768, 768, 3, 11)
-    bench_gemm("gemm_128x768x3072_fwd", 128, 768, 3072, 2, 7)
-    bench_conv2d(2, 7)
-    bench_res_norm("res_rmsnorm_4x64x256_fwdbwd", False, 3, 11)
-    bench_res_norm("res_layernorm_4x64x256_fwdbwd", True, 3, 11)
-    bench_causal_mha(2, 7)
-    bench_tiny_gpt_train(2, 7)
-    bench_gpt2_infer(2, 9)
+    bench_gemm("gemm_32x256x256_fwd", 32, 256, 256, 5, 15)
+    bench_gemm("gemm_64x768x768_fwd", 64, 768, 768, 5, 11)
+    bench_gemm("gemm_128x768x3072_fwd", 128, 768, 3072, 5, 9)
+    bench_conv2d(5, 9)
+    bench_res_norm("res_rmsnorm_4x64x256_fwdbwd", False, 5, 11)
+    bench_res_norm("res_layernorm_4x64x256_fwdbwd", True, 5, 11)
+    bench_causal_mha(5, 9)
+    bench_tiny_gpt_train(5, 9)
+    bench_gpt2_infer(5, 9)
 
 
 if __name__ == "__main__":

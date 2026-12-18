@@ -5,7 +5,15 @@ from std.sys.info import simd_width_of
 from std.utils.index import IndexList
 from max.algorithm import parallelize
 
-from magma import ImmTensorView, MutTensorView, TensorShape, accum_dtype, dtype
+from magma import (
+    ImmTensorView,
+    MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
+    PARALLEL_GEMM_FLOPS,
+    TensorShape,
+    accum_dtype,
+    dtype,
+)
 from magma.nn.tensor import MAX_RANK
 from magma.utils.tensorutils import (
     broadcast_calculate_strides,
@@ -74,28 +82,159 @@ def calculate_block[
 
 
 @always_inline
-def _transpose_2d_ptr[
-    rows: Int, cols: Int, parallel: Bool = True, dt: DType = dtype
-](src: ImmPointer[Scalar[dt], _]) -> List[Scalar[dt]]:
-    var res = List[Scalar[dt]](length=rows * cols, fill=Scalar[dt](0))
-    comptime nelts = simd_width_of[dt]()
-    var res_ptr = res.unsafe_ptr()
+def calculate_block_t1[
+    M: Int,
+    N: Int,
+    K: Int,
+    BLOCK_M: Int,
+    BLOCK_N: Int,
+    nelts: Int,
+    accumulate: Bool = False,
+    dt: DType = dtype,
+](
+    res: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bm: Int,
+    bn: Int,
+):
+    """Compute a tile of `A(K, M)^T @ B(K, N)` without transposing `A`."""
+    comptime acc_dt = accum_dtype[dt]()
+    var acc = unsafe_stack_allocation[BLOCK_M * BLOCK_N, Scalar[acc_dt]]()
+    unsafe_memset_zero(acc, BLOCK_M * BLOCK_N)
 
-    def proc_row(i: Int) {imm res_ptr, imm src}:
-        def proc_col[w: Int](j: Int) {imm res_ptr, imm src, imm i}:
-            res_ptr.unsafe_offset(j * rows + i).unsafe_strided_store[width=w](
-                src.unsafe_load[width=w](i * cols + j), rows
+    for k in range(K):
+        comptime for m in range(BLOCK_M):
+
+            def inner_n[
+                w: Int
+            ](n: Int) {imm acc, imm A, imm B, imm bm, imm bn, imm k}:
+                acc.unsafe_store(
+                    m * BLOCK_N + n,
+                    SIMD[acc_dt, w](
+                        A[unsafe_offset=k * M + (bm + m)].cast[acc_dt]()
+                    ).fma(
+                        B.unsafe_load[width=w](k * N + (bn + n)).cast[acc_dt](),
+                        acc.unsafe_load[width=w](m * BLOCK_N + n),
+                    ),
+                )
+
+            vectorize[nelts](BLOCK_N, inner_n)
+
+    for m in range(BLOCK_M):
+
+        def vec_store[w: Int](n: Int) {imm res, imm acc, imm bm, imm bn, imm m}:
+            comptime if accumulate:
+                res.unsafe_store(
+                    (bm + m) * N + (bn + n),
+                    res.unsafe_load[width=w]((bm + m) * N + (bn + n))
+                    + acc.unsafe_load[width=w](m * BLOCK_N + n).cast[dt](),
+                )
+            else:
+                res.unsafe_store(
+                    (bm + m) * N + (bn + n),
+                    acc.unsafe_load[width=w](m * BLOCK_N + n).cast[dt](),
+                )
+
+        vectorize[nelts](BLOCK_N, vec_store)
+
+
+@always_inline
+def _accum_panel_t2[
+    M: Int,
+    K: Int,
+    BLOCK_M: Int,
+    BLOCK_N: Int,
+    K_STEP: Int,
+    nelts: Int,
+    dt: DType,
+    acc_dt: DType,
+](
+    acc: MutPointer[Scalar[acc_dt], _],
+    b_panel: MutPointer[Scalar[acc_dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bm: Int,
+    bn: Int,
+    bk: Int,
+):
+    for n in range(BLOCK_N):
+        var b_row = B.unsafe_offset((bn + n) * K + bk)
+        for kk in range(K_STEP):
+            b_panel.unsafe_store(
+                kk * BLOCK_N + n, b_row[unsafe_offset=kk].cast[acc_dt]()
             )
 
-        vectorize[nelts](cols, proc_col)
+    for kk in range(K_STEP):
+        comptime for m in range(BLOCK_M):
 
-    comptime if parallel:
-        parallelize(proc_row, rows)
-    else:
-        for i in range(rows):
-            proc_row(i)
+            def inner_n[
+                w: Int
+            ](n: Int) {imm acc, imm A, imm b_panel, imm bm, imm bk, imm kk}:
+                acc.unsafe_store(
+                    m * BLOCK_N + n,
+                    SIMD[acc_dt, w](
+                        A[unsafe_offset=(bm + m) * K + (bk + kk)].cast[acc_dt]()
+                    ).fma(
+                        b_panel.unsafe_load[width=w](kk * BLOCK_N + n),
+                        acc.unsafe_load[width=w](m * BLOCK_N + n),
+                    ),
+                )
 
-    return res^
+            vectorize[nelts](BLOCK_N, inner_n)
+
+
+@always_inline
+def calculate_block_t2[
+    M: Int,
+    N: Int,
+    K: Int,
+    BLOCK_M: Int,
+    BLOCK_N: Int,
+    nelts: Int,
+    accumulate: Bool = False,
+    dt: DType = dtype,
+](
+    res: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bm: Int,
+    bn: Int,
+):
+    """Compute a tile of `A(M, K) @ B(N, K)^T` with stack-packed `B`."""
+    comptime acc_dt = accum_dtype[dt]()
+    comptime BLOCK_K = 32
+    comptime K_REM = K % BLOCK_K
+    var acc = unsafe_stack_allocation[BLOCK_M * BLOCK_N, Scalar[acc_dt]]()
+    unsafe_memset_zero(acc, BLOCK_M * BLOCK_N)
+    var b_panel = unsafe_stack_allocation[BLOCK_K * BLOCK_N, Scalar[acc_dt]]()
+
+    for bk_outer in range(0, K // BLOCK_K):
+        _accum_panel_t2[M, K, BLOCK_M, BLOCK_N, BLOCK_K, nelts, dt, acc_dt](
+            acc, b_panel, A, B, bm, bn, bk_outer * BLOCK_K
+        )
+
+    comptime if K_REM > 0:
+        _accum_panel_t2[M, K, BLOCK_M, BLOCK_N, K_REM, nelts, dt, acc_dt](
+            acc, b_panel, A, B, bm, bn, K - K_REM
+        )
+
+    for m in range(BLOCK_M):
+
+        def vec_store[w: Int](n: Int) {imm res, imm acc, imm bm, imm bn, imm m}:
+            comptime if accumulate:
+                res.unsafe_store(
+                    (bm + m) * N + (bn + n),
+                    res.unsafe_load[width=w]((bm + m) * N + (bn + n))
+                    + acc.unsafe_load[width=w](m * BLOCK_N + n).cast[dt](),
+                )
+            else:
+                res.unsafe_store(
+                    (bm + m) * N + (bn + n),
+                    acc.unsafe_load[width=w](m * BLOCK_N + n).cast[dt](),
+                )
+
+        vectorize[nelts](BLOCK_N, vec_store)
 
 
 @always_inline
@@ -135,7 +274,11 @@ def dot_2d[
                     M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
                 ](res, t1, t2, bm, bn)
 
-        comptime if parallel:
+        comptime if (
+            parallel
+            and M * N * K >= PARALLEL_GEMM_FLOPS
+            and (M // BLOCK_M) >= 2
+        ):
             parallelize(bm_par, M // BLOCK_M)
         else:
             for m_outer in range(0, M // BLOCK_M):
@@ -178,8 +321,52 @@ def dot_2d_transpose_t2[
     B: ImmPointer[Scalar[dt], _],
 ):
     """Compute C = A @ B^T where A is (M, K), B is (N, K), and C is (M, N)."""
-    var b_t = _transpose_2d_ptr[N, K, parallel, dt](B)
-    dot_2d[M, N, K, accumulate, parallel, dt](C, A, b_t.unsafe_ptr())
+    comptime nelts = simd_width_of[dt]()
+    comptime BLOCK_N = 8 * 2
+    comptime BLOCK_M = 6
+    comptime BLOCK_N_REMAINDER = N % BLOCK_N
+    comptime BLOCK_M_REMAINDER = M % BLOCK_M
+
+    comptime if M // BLOCK_M > 0:
+
+        def bm_par(m_outer: Int) {imm C, imm A, imm B}:
+            var bm = m_outer * BLOCK_M
+            for n_outer in range(0, N // BLOCK_N):
+                calculate_block_t2[
+                    M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate, dt
+                ](C, A, B, bm, n_outer * BLOCK_N)
+            comptime if BLOCK_N_REMAINDER > 0:
+                calculate_block_t2[
+                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
+                ](C, A, B, bm, N - BLOCK_N_REMAINDER)
+
+        comptime if (
+            parallel
+            and M * N * K >= PARALLEL_GEMM_FLOPS
+            and (M // BLOCK_M) >= 2
+        ):
+            parallelize(bm_par, M // BLOCK_M)
+        else:
+            for m_outer in range(0, M // BLOCK_M):
+                bm_par(m_outer)
+
+    comptime if BLOCK_M_REMAINDER > 0:
+        var bm = M - BLOCK_M_REMAINDER
+        for n_outer in range(0, N // BLOCK_N):
+            calculate_block_t2[
+                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate, dt
+            ](C, A, B, bm, n_outer * BLOCK_N)
+        comptime if BLOCK_N_REMAINDER > 0:
+            calculate_block_t2[
+                M,
+                N,
+                K,
+                BLOCK_M_REMAINDER,
+                BLOCK_N_REMAINDER,
+                nelts,
+                accumulate,
+                dt,
+            ](C, A, B, bm, N - BLOCK_N_REMAINDER)
 
 
 @always_inline
@@ -196,8 +383,52 @@ def dot_2d_transpose_t1[
     B: ImmPointer[Scalar[dt], _],
 ):
     """Compute C = A^T @ B where A is (K, M), B is (K, N), and C is (M, N)."""
-    var a_t = _transpose_2d_ptr[K, M, parallel, dt](A)
-    dot_2d[M, N, K, accumulate, parallel, dt](C, a_t.unsafe_ptr(), B)
+    comptime nelts = simd_width_of[dt]()
+    comptime BLOCK_N = 8 * 2
+    comptime BLOCK_M = 6
+    comptime BLOCK_N_REMAINDER = N % BLOCK_N
+    comptime BLOCK_M_REMAINDER = M % BLOCK_M
+
+    comptime if M // BLOCK_M > 0:
+
+        def bm_par(m_outer: Int) {imm C, imm A, imm B}:
+            var bm = m_outer * BLOCK_M
+            for n_outer in range(0, N // BLOCK_N):
+                calculate_block_t1[
+                    M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate, dt
+                ](C, A, B, bm, n_outer * BLOCK_N)
+            comptime if BLOCK_N_REMAINDER > 0:
+                calculate_block_t1[
+                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
+                ](C, A, B, bm, N - BLOCK_N_REMAINDER)
+
+        comptime if (
+            parallel
+            and M * N * K >= PARALLEL_GEMM_FLOPS
+            and (M // BLOCK_M) >= 2
+        ):
+            parallelize(bm_par, M // BLOCK_M)
+        else:
+            for m_outer in range(0, M // BLOCK_M):
+                bm_par(m_outer)
+
+    comptime if BLOCK_M_REMAINDER > 0:
+        var bm = M - BLOCK_M_REMAINDER
+        for n_outer in range(0, N // BLOCK_N):
+            calculate_block_t1[
+                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate, dt
+            ](C, A, B, bm, n_outer * BLOCK_N)
+        comptime if BLOCK_N_REMAINDER > 0:
+            calculate_block_t1[
+                M,
+                N,
+                K,
+                BLOCK_M_REMAINDER,
+                BLOCK_N_REMAINDER,
+                nelts,
+                accumulate,
+                dt,
+            ](C, A, B, bm, N - BLOCK_N_REMAINDER)
 
 
 @always_inline
@@ -338,8 +569,13 @@ def batched_dot[
     t2: ImmTensorView[dt, _],
 ):
     """Compute 2D or N-D batched matrix multiplication with batch broadcast."""
-    comptime if t1_shape.rank() == 2 and t2_shape.rank() == 2:
-        dot[t1_shape, t2_shape](res, t1, t2)
+    comptime if t2_shape.rank() == 2:
+        comptime K = t1_shape[t1_shape.rank() - 1]
+        comptime M_total = t1_shape.num_elements() // K
+        comptime N = t2_shape[1]
+        dot_2d[M_total, N, K, accumulate=False, parallel=True, dt=dt](
+            res.data(), t1.data(), t2.data()
+        )
     else:
         comptime b1 = batch_prefix(t1_shape)
         comptime b2 = batch_prefix(t2_shape)
@@ -356,7 +592,10 @@ def batched_dot[
         var t1_ptr = t1.data()
         var t2_ptr = t2.data()
 
-        comptime if total_batches > 1:
+        comptime if (
+            total_batches > 1
+            and total_batches * M * N * K >= PARALLEL_GEMM_FLOPS
+        ):
 
             def batch_fwd(b: Int) {imm res_ptr, imm t1_ptr, imm t2_ptr}:
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
@@ -394,11 +633,18 @@ def batched_dot_backward[
     grad: MutTensorView[dt, _],
 ):
     """Accumulate backward gradients for 2D or N-D batched matmul."""
-    comptime if t1_shape.rank() == 2 and t2_shape.rank() == 2:
+    comptime if t2_shape.rank() == 2:
+        comptime K = t1_shape[t1_shape.rank() - 1]
+        comptime M_total = t1_shape.num_elements() // K
+        comptime N = t2_shape[1]
         comptime if tensor_id == 0:
-            dot_transpose_t2[ug_shape, t2_shape, accumulate=True](grad, ug, t2)
+            dot_2d_transpose_t2[
+                M_total, K, N, accumulate=True, parallel=True, dt=dt
+            ](grad.data(), ug.data(), t2.data())
         else:
-            dot_transpose_t1[t1_shape, ug_shape, accumulate=True](grad, t1, ug)
+            dot_2d_transpose_t1[
+                K, N, M_total, accumulate=True, parallel=True, dt=dt
+            ](grad.data(), t1.data(), ug.data())
     else:
         comptime b_out = batch_prefix(ug_shape)
         comptime b1 = batch_prefix(t1_shape)
@@ -417,7 +663,11 @@ def batched_dot_backward[
         comptime if tensor_id == 0:
             var t2_ptr = t2.data()
             # Parallelize batch loop only when destination grad slices are disjoint.
-            comptime if b1 == b_out and total_batches > 1:
+            comptime if (
+                b1 == b_out
+                and total_batches > 1
+                and total_batches * M * K * N >= PARALLEL_GEMM_FLOPS
+            ):
 
                 def batch_bw_lhs(
                     b: Int,
@@ -445,7 +695,11 @@ def batched_dot_backward[
                     )
         else:
             var t1_ptr = t1.data()
-            comptime if b2 == b_out and total_batches > 1:
+            comptime if (
+                b2 == b_out
+                and total_batches > 1
+                and total_batches * M * K * N >= PARALLEL_GEMM_FLOPS
+            ):
 
                 def batch_bw_rhs(
                     b: Int,
@@ -567,7 +821,11 @@ def dot_2d_bias[
                     M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, dt
                 ](res, t1, t2, bias, bm, bn)
 
-        comptime if parallel:
+        comptime if (
+            parallel
+            and M * N * K >= PARALLEL_GEMM_FLOPS
+            and (M // BLOCK_M) >= 2
+        ):
             parallelize(bm_par, M // BLOCK_M)
         else:
             for m_outer in range(0, M // BLOCK_M):
@@ -623,7 +881,10 @@ def batched_dot_bias[
         var t2_ptr = t2.data()
         var bias_ptr = bias.data()
 
-        comptime if total_batches > 1:
+        comptime if (
+            total_batches > 1
+            and total_batches * M * N * K >= PARALLEL_GEMM_FLOPS
+        ):
 
             def batch_fwd(
                 b: Int,

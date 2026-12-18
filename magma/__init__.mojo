@@ -49,5 +49,7 @@ def dtype_byte_width(dt: DType) -> Int:
 
 
 comptime nelts = nelts_of[dtype]()
+comptime PARALLEL_ELEM_THRESHOLD = 32_768
+comptime PARALLEL_GEMM_FLOPS = 4_000_000
 comptime seed = 42
 comptime epsilon = 1e-12

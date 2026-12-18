@@ -7,6 +7,7 @@ from max.algorithm import parallelize
 from magma import (
     ImmTensorView,
     MutTensorView,
+    PARALLEL_ELEM_THRESHOLD,
     Tensor,
     TensorShape,
     accum_dtype,
@@ -414,7 +415,13 @@ def transpose_2D[
 
         vectorize[nelts_of[dt]()](cols, proc_column)
 
-    parallelize(proc_row, t_shape[0])
+    comptime if (
+        t_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and t_shape[0] >= 2
+    ):
+        parallelize(proc_row, t_shape[0])
+    else:
+        for i in range(t_shape[0]):
+            proc_row(i)
 
     return t_new^
 
@@ -438,7 +445,13 @@ def transpose_2D[
 
         vectorize[nelts_of[dt]()](t_shape[1], proc_column)
 
-    parallelize(proc_row, t_shape[0])
+    comptime if (
+        t_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and t_shape[0] >= 2
+    ):
+        parallelize(proc_row, t_shape[0])
+    else:
+        for i in range(t_shape[0]):
+            proc_row(i)
 
     return t_new^
 
@@ -551,7 +564,12 @@ def reduce[
             dt
         ]()
 
-    parallelize(parallel_reduce, t.num_elements() // axis_len)
+    var n_reduce = t.num_elements() // axis_len
+    if t.num_elements() >= PARALLEL_ELEM_THRESHOLD and n_reduce >= 2:
+        parallelize(parallel_reduce, n_reduce)
+    else:
+        for i in range(n_reduce):
+            parallel_reduce(i)
 
 
 @always_inline
@@ -804,4 +822,9 @@ def transpose[
 
         vectorize[nelts_of[dt]()](last_dim, v_transpose)
 
-    parallelize(p_transpose, t.num_elements() // last_dim)
+    var n_outer = t_shape.num_elements() // last_dim
+    if t_shape.num_elements() >= PARALLEL_ELEM_THRESHOLD and n_outer >= 2:
+        parallelize(p_transpose, n_outer)
+    else:
+        for i in range(n_outer):
+            p_transpose(i)
