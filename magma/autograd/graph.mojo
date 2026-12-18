@@ -12,6 +12,8 @@ from .ops import (
     static_result_shape,
 )
 from .params import Param, ParamDict
+from .passes.dce import run_compile_passes_parts
+from .passes.types import CompileOptions, CompileStats
 from .symbol import Symbol
 
 
@@ -32,6 +34,7 @@ struct Graph(Copyable, Movable):
     var default_dtype: DType
     var out_dtype: DType
     var loss_dtype: DType
+    var compile_stats: CompileStats
 
     def __init__(out self, default_dtype: DType = dtype):
         self.inputs = List[Symbol]()
@@ -43,6 +46,7 @@ struct Graph(Copyable, Movable):
         self.default_dtype = default_dtype
         self.out_dtype = default_dtype
         self.loss_dtype = default_dtype
+        self.compile_stats = CompileStats()
 
     def __init__(out self, *, deinit move: Self):
         self.inputs = move.inputs^
@@ -54,6 +58,7 @@ struct Graph(Copyable, Movable):
         self.default_dtype = move.default_dtype
         self.out_dtype = move.out_dtype
         self.loss_dtype = move.loss_dtype
+        self.compile_stats = move.compile_stats
 
     def create_symbol(
         mut self,
@@ -364,5 +369,14 @@ struct Graph(Copyable, Movable):
         var json = Python.import_module("json")
         _ = renderer.netron_render(json.loads(self.json()), render_type)
 
-    def compile(mut self):
-        pass
+    def compile(mut self, options: CompileOptions = CompileOptions()):
+        """Validate and optimize this graph in-place at compile time."""
+        self.compile_stats = run_compile_passes_parts(
+            self.nodes,
+            self.params,
+            self.inputs,
+            self.outputs,
+            self.loss_out,
+            self.symbol_count,
+            options,
+        )

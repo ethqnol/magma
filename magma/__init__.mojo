@@ -1,7 +1,7 @@
 from std.sys import size_of
 from std.sys.info import simd_width_of
 
-from .autograd import OP, Graph, Symbol
+from .autograd import OP, CompileOptions, CompileStats, Graph, Symbol
 from .nn import (
     ImmTensorView,
     MutTensorView,
