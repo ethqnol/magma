@@ -28,6 +28,7 @@ from .conv import CONV2D
 from .dropout import DROPOUT
 from .dynamics import CONCAT, SPLIT
 from .embedding import EMBEDDING
+from .fused import ADD_LAYERNORM, ADD_RMSNORM, DOT_ADD, FUSED_SOFTMAX
 from .loss_ops import CROSS_ENTROPY_IDX
 from .mlops import (
     CLIP,
@@ -85,6 +86,10 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime DROPOUT = OP(36, "DROPOUT")
     comptime ROPE = OP(37, "ROPE")
     comptime CAUSAL_MASK = OP(38, "CAUSAL_MASK")
+    comptime DOT_ADD = OP(39, "DOT_ADD")
+    comptime FUSED_SOFTMAX = OP(40, "FUSED_SOFTMAX")
+    comptime ADD_RMSNORM = OP(41, "ADD_RMSNORM")
+    comptime ADD_LAYERNORM = OP(42, "ADD_LAYERNORM")
 
     var id: UInt8
     var name: Bytes[16]
@@ -175,6 +180,8 @@ def static_result_shape(
         return ROPE.result_shape(t1_shape)
     elif op == OP.CAUSAL_MASK:
         return CAUSAL_MASK.result_shape(t1_shape)
+    elif op == OP.FUSED_SOFTMAX:
+        return FUSED_SOFTMAX.result_shape(t1_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1)
@@ -233,6 +240,10 @@ def static_result_shape(
         return FMA.result_shape(t1_shape, t2_shape, t3_shape)
     elif op == OP.LAYERNORM:
         return LAYERNORM.result_shape(t1_shape, t2_shape, t3_shape)
+    elif op == OP.DOT_ADD:
+        return DOT_ADD.result_shape(t1_shape, t2_shape, t3_shape)
+    elif op == OP.ADD_RMSNORM:
+        return ADD_RMSNORM.result_shape(t1_shape, t2_shape, t3_shape)
     else:
         print("[ERROR] Operator not found.")
         return TensorShape(-1, -1)
@@ -372,6 +383,13 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.CAUSAL_MASK requires floating-point dtype, got {dt}"
+    elif op == OP.FUSED_SOFTMAX:
+        comptime if dt.is_floating_point():
+            FUSED_SOFTMAX.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.FUSED_SOFTMAX requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -457,6 +475,8 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.LAYERNORM requires floating-point dtype, got {dt}"
+    elif op == OP.DOT_ADD:
+        DOT_ADD.forward[t1_shape, t2_shape, t3_shape](res, t1, t2, t3)
     else:
         print("[ERROR] Operator not found.")
 
@@ -685,6 +705,10 @@ def backward_op[
             comptime assert (
                 False
             ), t"OP.LAYERNORM requires floating-point dtype, got {dt}"
+    elif op == OP.DOT_ADD:
+        DOT_ADD.backward[tensor_id, ug_shape, t1_shape, t2_shape, t3_shape](
+            ug, t1, t2, t3, grad
+        )
     else:
         print("[ERROR] Operator not found.")
 

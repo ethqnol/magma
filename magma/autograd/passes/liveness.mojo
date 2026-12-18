@@ -75,12 +75,39 @@ def _mark_backward_saved(
                 _pin_symbol(node.inputs[0], pinned, n_syms)
             continue
 
-        if op == OP.MUL or op == OP.DOT or op == OP.CONV2D or op == OP.FMA:
+        if (
+            op == OP.MUL
+            or op == OP.DOT
+            or op == OP.DOT_ADD
+            or op == OP.CONV2D
+            or op == OP.FMA
+        ):
             if len(node.inputs) >= 2:
                 if _requires_grad(node.inputs[0]):
                     _pin_symbol(node.inputs[1], pinned, n_syms)
                 if _requires_grad(node.inputs[1]):
                     _pin_symbol(node.inputs[0], pinned, n_syms)
+            continue
+
+        if op == OP.FUSED_SOFTMAX:
+            if (
+                len(node.inputs) >= 1
+                and _requires_grad(node.inputs[0])
+                and len(node.outputs) >= 1
+            ):
+                _pin_symbol(node.outputs[0], pinned, n_syms)
+            continue
+
+        if op == OP.ADD_RMSNORM or op == OP.ADD_LAYERNORM:
+            if len(node.inputs) >= 3 and len(node.outputs) >= 2:
+                var req_ab = _requires_grad(node.inputs[0]) or _requires_grad(
+                    node.inputs[1]
+                )
+                if req_ab:
+                    _pin_symbol(node.outputs[1], pinned, n_syms)
+                    _pin_symbol(node.inputs[2], pinned, n_syms)
+                if _requires_grad(node.inputs[2]):
+                    _pin_symbol(node.outputs[1], pinned, n_syms)
             continue
 
         if op == OP.DIV:
