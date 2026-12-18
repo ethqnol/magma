@@ -362,39 +362,39 @@ def bench_gpt2_infer[
 
 
 def main():
-    bench_gemm[32, 256, 256, False]("gemm_32x256x256_fwd", "uncompiled", 3, 15)
-    bench_gemm[32, 256, 256, True]("gemm_32x256x256_fwd", "compiled", 3, 15)
+    bench_gemm[32, 256, 256, False]("gemm_32x256x256_fwd", "uncompiled", 5, 15)
+    bench_gemm[32, 256, 256, True]("gemm_32x256x256_fwd", "compiled", 5, 15)
 
-    bench_gemm[64, 768, 768, False]("gemm_64x768x768_fwd", "uncompiled", 3, 11)
-    bench_gemm[64, 768, 768, True]("gemm_64x768x768_fwd", "compiled", 3, 11)
+    bench_gemm[64, 768, 768, False]("gemm_64x768x768_fwd", "uncompiled", 5, 11)
+    bench_gemm[64, 768, 768, True]("gemm_64x768x768_fwd", "compiled", 5, 11)
 
     bench_gemm[128, 768, 3072, False](
-        "gemm_128x768x3072_fwd", "uncompiled", 2, 7
+        "gemm_128x768x3072_fwd", "uncompiled", 5, 9
     )
-    bench_gemm[128, 768, 3072, True]("gemm_128x768x3072_fwd", "compiled", 2, 7)
+    bench_gemm[128, 768, 3072, True]("gemm_128x768x3072_fwd", "compiled", 5, 9)
 
-    bench_conv2d[False]("uncompiled", 2, 7)
-    bench_conv2d[True]("compiled", 2, 7)
+    bench_conv2d[False]("uncompiled", 5, 9)
+    bench_conv2d[True]("compiled", 5, 9)
 
     bench_res_norm[False, False](
-        "res_rmsnorm_4x64x256_fwdbwd", "uncompiled", 3, 11
+        "res_rmsnorm_4x64x256_fwdbwd", "uncompiled", 5, 11
     )
     bench_res_norm[False, True](
-        "res_rmsnorm_4x64x256_fwdbwd", "compiled", 3, 11
+        "res_rmsnorm_4x64x256_fwdbwd", "compiled", 5, 11
     )
 
     bench_res_norm[True, False](
-        "res_layernorm_4x64x256_fwdbwd", "uncompiled", 3, 11
+        "res_layernorm_4x64x256_fwdbwd", "uncompiled", 5, 11
     )
     bench_res_norm[True, True](
-        "res_layernorm_4x64x256_fwdbwd", "compiled", 3, 11
+        "res_layernorm_4x64x256_fwdbwd", "compiled", 5, 11
     )
 
-    bench_causal_mha[False]("uncompiled", 2, 7)
-    bench_causal_mha[True]("compiled", 2, 7)
+    bench_causal_mha[False]("uncompiled", 5, 9)
+    bench_causal_mha[True]("compiled", 5, 9)
 
-    bench_tiny_gpt_train[False]("uncompiled", 2, 7)
-    bench_tiny_gpt_train[True]("compiled", 2, 7)
+    bench_tiny_gpt_train[False]("uncompiled", 5, 9)
+    bench_tiny_gpt_train[True]("compiled", 5, 9)
 
-    bench_gpt2_infer[False]("uncompiled", 2, 9)
-    bench_gpt2_infer[True]("compiled", 2, 9)
+    bench_gpt2_infer[False]("uncompiled", 5, 9)
+    bench_gpt2_infer[True]("compiled", 5, 9)
