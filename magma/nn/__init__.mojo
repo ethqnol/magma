@@ -11,7 +11,7 @@ from .module import Module
 
 from .layers.attention import MultiHeadAttention, RoPE
 from .layers.linear import Linear
-from .layers.conv import Conv2d
+from .layers.conv import Conv2d, ConvTranspose2d
 from .layers.dropout import Dropout
 from .layers.embedding import Embedding
 from .layers.norm import GroupNorm, LayerNorm, RMSNorm

@@ -24,7 +24,7 @@ from .basics import (
     SUM,
     TRANSPOSE,
 )
-from .conv import CONV2D
+from .conv import CONV2D, CONVTRANSPOSE2D
 from .dropout import DROPOUT
 from .dynamics import CONCAT, SPLIT
 from .embedding import EMBEDDING
@@ -106,6 +106,7 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime BCE_WITH_LOGITS = OP(48, "BCE_WITH_LOGITS")
     comptime AVGPOOL2D = OP(49, "AVGPOOL2D")
     comptime GROUPNORM = OP(50, "GROUPNORM")
+    comptime CONVTRANSPOSE2D = OP(51, "CONVTRANSPOSE2D")
 
     var id: UInt8
     var name: Bytes[16]
@@ -272,6 +273,10 @@ def static_result_shape(
         return LAYERNORM.result_shape(t1_shape, t2_shape, t3_shape)
     elif op == OP.GROUPNORM:
         return GROUPNORM.result_shape(t1_shape, t2_shape, t3_shape, attributes)
+    elif op == OP.CONVTRANSPOSE2D:
+        return CONVTRANSPOSE2D.result_shape(
+            t1_shape, t2_shape, t3_shape, attributes
+        )
     elif op == OP.DOT_ADD:
         return DOT_ADD.result_shape(t1_shape, t2_shape, t3_shape)
     elif op == OP.ADD_RMSNORM:
@@ -565,6 +570,15 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.GROUPNORM requires floating-point dtype, got {dt}"
+    elif op == OP.CONVTRANSPOSE2D:
+        comptime if dt.is_floating_point():
+            CONVTRANSPOSE2D.forward[t1_shape, t2_shape, t3_shape, attributes](
+                res, t1, t2, t3
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.CONVTRANSPOSE2D requires floating-point dtype, got {dt}"
     elif op == OP.DOT_ADD:
         DOT_ADD.forward[t1_shape, t2_shape, t3_shape](res, t1, t2, t3)
     else:
@@ -859,6 +873,15 @@ def backward_op[
             comptime assert (
                 False
             ), t"OP.GROUPNORM requires floating-point dtype, got {dt}"
+    elif op == OP.CONVTRANSPOSE2D:
+        comptime if dt.is_floating_point():
+            CONVTRANSPOSE2D.backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
+            ](ug, t1, t2, t3, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.CONVTRANSPOSE2D requires floating-point dtype, got {dt}"
     elif op == OP.DOT_ADD:
         DOT_ADD.backward[tensor_id, ug_shape, t1_shape, t2_shape, t3_shape](
             ug, t1, t2, t3, grad

@@ -84,6 +84,7 @@ def _mark_backward_saved(
             or op == OP.DOT
             or op == OP.DOT_ADD
             or op == OP.CONV2D
+            or op == OP.CONVTRANSPOSE2D
             or op == OP.FMA
         ):
             if len(node.inputs) >= 2:
