@@ -92,3 +92,55 @@ struct MaxPool2d(Copyable, Module, Movable):
                 Attribute("dilation", self.dilation),
             ),
         )
+
+
+struct AvgPool2d(Copyable, Module, Movable):
+    """2D average pooling module over NCHW tensors."""
+
+    var kernel_size: IndexList[2]
+    """Pooling window height and width `(kH, kW)`."""
+    var stride: IndexList[2]
+    """Window stride `(sH, sW)` (defaults to `kernel_size`)."""
+    var padding: IndexList[2]
+    """Implicit zero padding `(pH, pW)`."""
+    var count_include_pad: Bool
+    """Whether zero-padding entries count in the averaging denominator."""
+
+    def __init__(
+        out self,
+        kernel_size: IndexList[2],
+        stride: Optional[Int] = None,
+        padding: IndexList[2] = IndexList[2](0),
+        count_include_pad: Bool = True,
+    ):
+        """Construct an AvgPool2d module with optional scalar stride."""
+        self.kernel_size = kernel_size
+        self.stride = set_static_stride(kernel_size, stride)
+        self.padding = padding
+        self.count_include_pad = count_include_pad
+
+    def __init__(
+        out self,
+        kernel_size: IndexList[2],
+        stride: IndexList[2],
+        padding: IndexList[2] = IndexList[2](0),
+        count_include_pad: Bool = True,
+    ):
+        """Construct an AvgPool2d module with explicit 2D stride."""
+        self.kernel_size = kernel_size
+        self.stride = stride
+        self.padding = padding
+        self.count_include_pad = count_include_pad
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        var inc = 1 if self.count_include_pad else 0
+        return g.op(
+            OP.AVGPOOL2D,
+            x,
+            attributes=AttributeVector(
+                Attribute("kernel_size", self.kernel_size),
+                Attribute("padding", self.padding),
+                Attribute("stride", self.stride),
+                Attribute("include_pad", inc),
+            ),
+        )

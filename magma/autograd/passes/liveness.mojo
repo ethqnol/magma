@@ -45,6 +45,7 @@ def _mark_backward_saved(
             or op == OP.CAST
             or op == OP.ROPE
             or op == OP.CAUSAL_MASK
+            or op == OP.AVGPOOL2D
         ):
             continue
 
@@ -58,6 +59,19 @@ def _mark_backward_saved(
                 _pin_symbol(node.outputs[1], pinned, n_syms)
             continue
 
+        if op == OP.BATCHNORM2D:
+            if len(node.inputs) >= 3 and len(node.outputs) >= 3:
+                if (
+                    _requires_grad(node.inputs[0])
+                    or _requires_grad(node.inputs[1])
+                    or _requires_grad(node.inputs[2])
+                ):
+                    _pin_symbol(node.inputs[0], pinned, n_syms)
+                    _pin_symbol(node.inputs[1], pinned, n_syms)
+                    _pin_symbol(node.outputs[1], pinned, n_syms)
+                    _pin_symbol(node.outputs[2], pinned, n_syms)
+            continue
+
         if (
             op == OP.EXP
             or op == OP.LOG
@@ -69,6 +83,9 @@ def _mark_backward_saved(
             or op == OP.CLIP
             or op == OP.SILU
             or op == OP.GELU
+            or op == OP.ELU
+            or op == OP.MISH
+            or op == OP.HARDSWISH
             or op == OP.MAXPOOL2D
         ):
             if len(node.inputs) >= 1 and _requires_grad(node.inputs[0]):
@@ -80,6 +97,7 @@ def _mark_backward_saved(
             or op == OP.DOT
             or op == OP.DOT_ADD
             or op == OP.CONV2D
+            or op == OP.CONVTRANSPOSE2D
             or op == OP.FMA
         ):
             if len(node.inputs) >= 2:
@@ -119,7 +137,12 @@ def _mark_backward_saved(
                     _pin_symbol(node.inputs[1], pinned, n_syms)
             continue
 
-        if op == OP.POW:
+        if (
+            op == OP.POW
+            or op == OP.L1_LOSS
+            or op == OP.HUBER_LOSS
+            or op == OP.BCE_WITH_LOGITS
+        ):
             if len(node.inputs) >= 2 and (
                 _requires_grad(node.inputs[0]) or _requires_grad(node.inputs[1])
             ):
@@ -127,7 +150,7 @@ def _mark_backward_saved(
                 _pin_symbol(node.inputs[1], pinned, n_syms)
             continue
 
-        if op == OP.LAYERNORM or op == OP.RMSNORM:
+        if op == OP.LAYERNORM or op == OP.RMSNORM or op == OP.GROUPNORM:
             if len(node.inputs) >= 2:
                 if _requires_grad(node.inputs[0]):
                     _pin_symbol(node.inputs[0], pinned, n_syms)

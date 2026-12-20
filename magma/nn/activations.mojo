@@ -142,3 +142,41 @@ struct GELU(Copyable, Module, Movable):
 
     def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
         return F.gelu(g, x, approximate=self.approximate)
+
+
+struct ELU(Copyable, Module, Movable):
+    """Exponential Linear Unit module with negative-side scale `alpha`."""
+
+    var alpha: Float64
+    """Scale factor for negative inputs (default `1.0`)."""
+
+    def __init__(out self, alpha: Float64 = 1.0):
+        """Construct an ELU module.
+
+        Args:
+            alpha: Negative-side exponential scale (default `1.0`).
+        """
+        self.alpha = alpha
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.elu(g, x, alpha=self.alpha)
+
+
+struct Mish(Copyable, Module, Movable):
+    """Mish activation module: `x * tanh(softplus(x))`."""
+
+    def __init__(out self):
+        pass
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.mish(g, x)
+
+
+struct Hardswish(Copyable, Module, Movable):
+    """Hardswish activation module: `x * clamp(x + 3, 0, 6) / 6`."""
+
+    def __init__(out self):
+        pass
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        return F.hardswish(g, x)

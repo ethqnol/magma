@@ -122,10 +122,10 @@ self-contained PRs with minimal ambiguity.
 ## `v0.3.0` — Layers, Inference Ergonomics, & Tooling
 
 ### Spatial & Loss Layers
-- **`BatchNorm2d`** (`Medium`): Running mean/variance buffers, momentum,
-  `train()`/`eval()` behavior, affine `gamma`/`beta` (`weight_decay=False`),
-  and PyTorch parity tests.
-- **Additional Vision & Utility Layers** (`Good First Issue` each):
+- **`BatchNorm2d`** (`Medium`, shipped): Running mean/variance buffers,
+  momentum, `train()`/`eval()` behavior, affine `gamma`/`beta`
+  (`weight_decay=False`), and PyTorch parity tests.
+- **Additional Vision & Utility Layers** (`Good First Issue` each, shipped):
   - `AvgPool2d`, `GroupNorm`, `ConvTranspose2d`
   - Loss functions: `HuberLoss`, `BCEWithLogitsLoss`, `L1Loss`
   - Activations: `Mish`, `Hardswish`, `ELU`

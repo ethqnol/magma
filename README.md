@@ -25,14 +25,14 @@ Built on top of MLIR technology, Mojo combines Python-like ergonomics with syste
   - Element-wise & linear algebra: `ADD`, `SUB`, `MUL`, `DIV`, `EXP`, `LOG`, `POW`, `FMA`, `CLIP`, `DOT` (generalized N-D batched matmul with broadcasting and tiled SIMD GEMM), `CAST`
   - Reductions: `SUM`, `MEAN`, `MAX` (full-tensor and axis reductions)
   - Shape & dynamic tensor ops: `RESHAPE`, `FLATTEN`, `TRANSPOSE`, `SQUEEZE`, `UNSQUEEZE`, `SLICE`, `CONCAT`, `SPLIT`
-  - Spatial, sequence, & normalization ops: `CONV2D`, `MAXPOOL2D` (stride, padding, and dilation), `EMBEDDING`, `CROSS_ENTROPY_IDX`, `LAYERNORM`, `RMSNORM`
+  - Spatial, sequence, & normalization ops: `CONV2D`, `CONVTRANSPOSE2D`, `MAXPOOL2D`, `AVGPOOL2D` (stride, padding, and dilation), `EMBEDDING`, `CROSS_ENTROPY_IDX`, `L1_LOSS`, `HUBER_LOSS`, `BCE_WITH_LOGITS`, `LAYERNORM`, `RMSNORM`, `GROUPNORM`, `BATCHNORM2D`, `ELU`, `MISH`, `HARDSWISH`
 - **Multi-DType & Integer Index Support**:
   - Floating-point compute across `float32`, `float64`, `float16`, and `bfloat16` with higher-precision accumulation where needed (`accum_dtype`) and mixed-precision graphs via `g.cast(...)` / `OP.CAST`
   - Integer & boolean index/input tensors (`int32`, `int64`, `bool`) backed by `TensorInput`, origin-tracked `TensorView` (`ImmTensorView`, `MutTensorView`), heterogeneous 64-byte aligned `Collection` storage, and heterogeneous variadic `Model.forward` / `Model.inference` / `Model.run`
 - **Neural Network API (`magma.nn`)**:
-  - Layers: `Linear` (2D and N-D sequence support, optional bias), `Conv2d`, `MaxPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `SwiGLU`
-  - Activations: `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `SiLU`, `GELU` (exact & `tanh`), `Softmax`, `LogSoftmax`
-  - Losses: `MSELoss`, `CrossEntropyLoss` (one-hot and 2D/3D integer-target logits)
+  - Layers: `Linear` (2D and N-D sequence support, optional bias), `Conv2d`, `ConvTranspose2d`, `MaxPool2d`, `AvgPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `GroupNorm`, `BatchNorm2d`, `SwiGLU`
+  - Activations: `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `SiLU`, `GELU` (exact & `tanh`), `ELU`, `Mish`, `Hardswish`, `Softmax`, `LogSoftmax`
+  - Losses: `MSELoss`, `L1Loss`, `HuberLoss`, `BCEWithLogitsLoss`, `CrossEntropyLoss` (one-hot and 2D/3D integer-target logits)
   - Optimizers: `Adam` (`magma.nn.optim`) with mixed-precision moment accumulation
   - Tensor container (`Tensor[dtype]`, `TensorView`, `TensorShape`), weight initializers (`rand_uniform`, `rand_normal`), `Dataset` / `DataLoader`
 - **Interop & Tooling (`magma.utils`)**:
@@ -210,7 +210,7 @@ For detailed milestones (`v0.2.0`–`v0.4.0+`), file-level deliverables, scope t
 - [x] `ReLU`, `LeakyReLU`, `Sigmoid`, `Tanh`, `Softmax`, `LogSoftmax`
 - [x] `Embedding` layer and 2D/3D integer-target `CrossEntropyLoss`
 - [x] Normalization layers: `LayerNorm`, `RMSNorm`
-- [ ] Spatial normalization: `BatchNorm2d`
+- [x] Spatial normalization: `BatchNorm2d`
 - [x] Modern activations & gated MLPs: `GELU`, `SiLU`, `SwiGLU`
 - [x] Regularization & mode control: `Dropout` and `Model.train()` / `Model.eval()`
 - [x] Sequence & attention building blocks: causal `MultiHeadAttention` (with GQA), rotary embeddings (`RoPE`), `F.scaled_dot_product_attention`

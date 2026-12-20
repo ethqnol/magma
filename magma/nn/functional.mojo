@@ -139,6 +139,50 @@ def gelu(mut g: Graph, input: Symbol, approximate: String = "none") -> Symbol:
     )
 
 
+def elu(mut g: Graph, input: Symbol, alpha: Float64 = 1.0) -> Symbol:
+    """Exponential Linear Unit activation.
+
+    Args:
+        g: Computation graph to append the operation to.
+        input: Input tensor symbol.
+        alpha: Scale factor for negative inputs (default `1.0`).
+
+    Returns:
+        Output symbol with the same shape and dtype as `input`.
+    """
+    return g.op(
+        OP.ELU,
+        input,
+        attributes=AttributeVector(Attribute("alpha", alpha)),
+    )
+
+
+def mish(mut g: Graph, input: Symbol) -> Symbol:
+    """Mish activation: `x * tanh(softplus(x))`.
+
+    Args:
+        g: Computation graph to append the operation to.
+        input: Input tensor symbol.
+
+    Returns:
+        Output symbol with the same shape and dtype as `input`.
+    """
+    return g.op(OP.MISH, input)
+
+
+def hardswish(mut g: Graph, input: Symbol) -> Symbol:
+    """Hardswish activation: `x * clamp(x + 3, 0, 6) / 6`.
+
+    Args:
+        g: Computation graph to append the operation to.
+        input: Input tensor symbol.
+
+    Returns:
+        Output symbol with the same shape and dtype as `input`.
+    """
+    return g.op(OP.HARDSWISH, input)
+
+
 def dropout(mut g: Graph, input: Symbol, p: Float64 = 0.5) -> Symbol:
     """Apply inverted dropout with drop probability `p` during training.
 
@@ -167,6 +211,58 @@ def mse_loss(mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
     var diff = g.op(OP.SUB, y_true, y_pred)
     var loss = g.op(OP.POW, diff, 2)
     return g.op(OP.MEAN, loss)
+
+
+def l1_loss(mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+    """Mean Absolute Error (L1) loss between `y_pred` and `y_true`.
+
+    Args:
+        g: Computation graph to append the loss node to.
+        y_pred: Predicted values symbol.
+        y_true: Target values symbol with the same shape as `y_pred`.
+
+    Returns:
+        Scalar mean L1 loss symbol.
+    """
+    return g.op(OP.L1_LOSS, y_pred, y_true)
+
+
+def huber_loss(
+    mut g: Graph, y_pred: Symbol, y_true: Symbol, delta: Float64 = 1.0
+) -> Symbol:
+    """Mean Huber loss between `y_pred` and `y_true`.
+
+    Args:
+        g: Computation graph to append the loss node to.
+        y_pred: Predicted values symbol.
+        y_true: Target values symbol with the same shape as `y_pred`.
+        delta: Threshold switching from quadratic to linear penalty.
+
+    Returns:
+        Scalar mean Huber loss symbol.
+    """
+    return g.op(
+        OP.HUBER_LOSS,
+        y_pred,
+        y_true,
+        attributes=AttributeVector(Attribute("delta", delta)),
+    )
+
+
+def binary_cross_entropy_with_logits(
+    mut g: Graph, y_pred: Symbol, y_true: Symbol
+) -> Symbol:
+    """Numerically stable mean binary cross-entropy loss with logits.
+
+    Args:
+        g: Computation graph to append the loss node to.
+        y_pred: Unnormalized logit predictions symbol.
+        y_true: Target probabilities in `[0, 1]` matching `y_pred` shape.
+
+    Returns:
+        Scalar mean binary cross-entropy loss symbol.
+    """
+    return g.op(OP.BCE_WITH_LOGITS, y_pred, y_true)
 
 
 def cross_entropy(mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:

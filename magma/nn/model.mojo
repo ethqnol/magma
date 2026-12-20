@@ -15,6 +15,7 @@ from magma import (
 from magma.autograd.ops import (
     ADD_LAYERNORM,
     ADD_RMSNORM,
+    BATCHNORM2D,
     CAST,
     CROSS_ENTROPY_IDX,
     DROPOUT,
@@ -364,6 +365,38 @@ struct Model[
                     comptime assert (
                         False
                     ), "OP.DROPOUT requires a floating-point input tensor"
+            elif op == OP.BATCHNORM2D:
+                comptime x = Self.g.nodes[i].inputs[0]
+                comptime w = Self.g.nodes[i].inputs[1]
+                comptime b = Self.g.nodes[i].inputs[2]
+                comptime rm = Self.g.nodes[i].inputs[3]
+                comptime rv = Self.g.nodes[i].inputs[4]
+                comptime y = Self.g.nodes[i].outputs[0]
+                comptime sm = Self.g.nodes[i].outputs[1]
+                comptime si = Self.g.nodes[i].outputs[2]
+                comptime F = x.dtype
+                comptime S_DT = sm.dtype
+                comptime if F.is_floating_point() and S_DT.is_floating_point():
+                    # SAFETY: all input/output symbols are distinct.
+                    BATCHNORM2D.forward[x.shape, w.shape, b.shape, attrs](
+                        self.parameters.tensors.unsafe_disjoint_mut_view[F](y),
+                        self.parameters.tensors.unsafe_disjoint_mut_view[S_DT](
+                            sm
+                        ),
+                        self.parameters.tensors.unsafe_disjoint_mut_view[S_DT](
+                            si
+                        ),
+                        self.parameters.tensors.unsafe_disjoint_mut_view[F](rm),
+                        self.parameters.tensors.unsafe_disjoint_mut_view[F](rv),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](x),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](w),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](b),
+                        self.training,
+                    )
+                else:
+                    comptime assert (
+                        False
+                    ), "OP.BATCHNORM2D requires floating-point tensors"
             elif op == OP.ADD_RMSNORM:
                 comptime a = Self.g.nodes[i].inputs[0]
                 comptime b = Self.g.nodes[i].inputs[1]
@@ -486,10 +519,13 @@ struct Model[
                 )
         else:
             comptime last_node = Self.g.nodes[len(Self.g.nodes) - 1]
-            comptime if last_node.operator == OP.DROPOUT:
+            comptime if (
+                last_node.operator == OP.DROPOUT
+                or last_node.operator == OP.BATCHNORM2D
+            ):
                 comptime assert (
                     upper_grads.__len__() == 1
-                ), "Expected 1 upper grad for OP.DROPOUT output!"
+                ), "Expected 1 upper grad for OP.DROPOUT/OP.BATCHNORM2D output!"
                 comptime out_sym = last_node.outputs[0]
                 comptime assert (
                     Ts[0].ElementDType == out_sym.dtype
@@ -579,6 +615,60 @@ struct Model[
                         ](mask),
                         self.parameters.grads.unsafe_disjoint_mut_view[F](t1),
                         self._last_forward_training,
+                    )
+            elif op == OP.BATCHNORM2D:
+                comptime x = Self.g.nodes[reverse_i].inputs[0]
+                comptime w = Self.g.nodes[reverse_i].inputs[1]
+                comptime b = Self.g.nodes[reverse_i].inputs[2]
+                comptime y = Self.g.nodes[reverse_i].outputs[0]
+                comptime sm = Self.g.nodes[reverse_i].outputs[1]
+                comptime si = Self.g.nodes[reverse_i].outputs[2]
+                comptime F = x.dtype
+                comptime S_DT = sm.dtype
+                comptime req_x = x.trainable and F.is_floating_point()
+                comptime req_w = w.trainable and F.is_floating_point()
+                comptime req_b = b.trainable and F.is_floating_point()
+
+                comptime if (
+                    req_x and F.is_floating_point() and S_DT.is_floating_point()
+                ):
+                    # SAFETY: `y`, `x`, `w`, `sm`, `si` are distinct symbols.
+                    BATCHNORM2D.backward_dx[x.shape, w.shape, attrs](
+                        self.parameters.grads.unsafe_disjoint_imm_view[F](y),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](x),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](w),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[S_DT](
+                            sm
+                        ),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[S_DT](
+                            si
+                        ),
+                        self.parameters.grads.unsafe_disjoint_mut_view[F](x),
+                        self._last_forward_training,
+                    )
+                comptime if (
+                    (req_w or req_b)
+                    and F.is_floating_point()
+                    and S_DT.is_floating_point()
+                ):
+                    comptime dw_sym = w if req_w else y
+                    comptime db_sym = b if (req_b and b != dw_sym) else y
+                    # SAFETY: `y`, `x`, `sm`, `si`, `w`, `b` are distinct.
+                    BATCHNORM2D.backward_params[req_w, req_b, x.shape](
+                        self.parameters.grads.unsafe_disjoint_imm_view[F](y),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[F](x),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[S_DT](
+                            sm
+                        ),
+                        self.parameters.tensors.unsafe_disjoint_imm_view[S_DT](
+                            si
+                        ),
+                        self.parameters.grads.unsafe_disjoint_mut_view[F](
+                            dw_sym
+                        ),
+                        self.parameters.grads.unsafe_disjoint_mut_view[F](
+                            db_sym
+                        ),
                     )
             elif op == OP.EMBEDDING:
                 comptime out = Self.g.nodes[reverse_i].outputs[0]

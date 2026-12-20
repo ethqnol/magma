@@ -24,16 +24,24 @@ from .basics import (
     SUM,
     TRANSPOSE,
 )
-from .conv import CONV2D
+from .conv import CONV2D, CONVTRANSPOSE2D
 from .dropout import DROPOUT
 from .dynamics import CONCAT, SPLIT
 from .embedding import EMBEDDING
 from .fused import ADD_LAYERNORM, ADD_RMSNORM, DOT_ADD, FUSED_SOFTMAX
-from .loss_ops import CROSS_ENTROPY_IDX
+from .loss_ops import (
+    BCE_WITH_LOGITS,
+    CROSS_ENTROPY_IDX,
+    HUBER_LOSS,
+    L1_LOSS,
+)
 from .mlops import (
     CLIP,
+    ELU,
     GELU,
+    HARDSWISH,
     LEAKYRELU,
+    MISH,
     RELU,
     SIGMOID,
     SILU,
@@ -42,8 +50,8 @@ from .mlops import (
     TANH,
     UNSQUEEZE,
 )
-from .norm import LAYERNORM, RMSNORM
-from .pool import MAXPOOL2D
+from .norm import BATCHNORM2D, GROUPNORM, LAYERNORM, RMSNORM
+from .pool import AVGPOOL2D, MAXPOOL2D
 
 
 struct OP(Equatable, TrivialRegisterPassable, Writable):
@@ -90,6 +98,16 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime FUSED_SOFTMAX = OP(40, "FUSED_SOFTMAX")
     comptime ADD_RMSNORM = OP(41, "ADD_RMSNORM")
     comptime ADD_LAYERNORM = OP(42, "ADD_LAYERNORM")
+    comptime ELU = OP(43, "ELU")
+    comptime MISH = OP(44, "MISH")
+    comptime HARDSWISH = OP(45, "HARDSWISH")
+    comptime L1_LOSS = OP(46, "L1_LOSS")
+    comptime HUBER_LOSS = OP(47, "HUBER_LOSS")
+    comptime BCE_WITH_LOGITS = OP(48, "BCE_WITH_LOGITS")
+    comptime AVGPOOL2D = OP(49, "AVGPOOL2D")
+    comptime GROUPNORM = OP(50, "GROUPNORM")
+    comptime CONVTRANSPOSE2D = OP(51, "CONVTRANSPOSE2D")
+    comptime BATCHNORM2D = OP(52, "BATCHNORM2D")
 
     var id: UInt8
     var name: Bytes[16]
@@ -160,6 +178,8 @@ def static_result_shape(
         return TRANSPOSE.result_shape(t1_shape, attributes)
     elif op == OP.MAXPOOL2D:
         return MAXPOOL2D.result_shape(t1_shape, attributes)
+    elif op == OP.AVGPOOL2D:
+        return AVGPOOL2D.result_shape(t1_shape, attributes)
     elif op == OP.CLIP:
         return CLIP.result_shape(t1_shape)
     elif op == OP.SQUEEZE:
@@ -174,6 +194,12 @@ def static_result_shape(
         return SILU.result_shape(t1_shape)
     elif op == OP.GELU:
         return GELU.result_shape(t1_shape)
+    elif op == OP.ELU:
+        return ELU.result_shape(t1_shape)
+    elif op == OP.MISH:
+        return MISH.result_shape(t1_shape)
+    elif op == OP.HARDSWISH:
+        return HARDSWISH.result_shape(t1_shape)
     elif op == OP.DROPOUT:
         return DROPOUT.result_shape(t1_shape)
     elif op == OP.ROPE:
@@ -219,6 +245,12 @@ def static_result_shape(
         return EMBEDDING.result_shape(t1_shape, t2_shape)
     elif op == OP.CROSS_ENTROPY_IDX:
         return CROSS_ENTROPY_IDX.result_shape(t1_shape, t2_shape)
+    elif op == OP.L1_LOSS:
+        return L1_LOSS.result_shape(t1_shape, t2_shape)
+    elif op == OP.HUBER_LOSS:
+        return HUBER_LOSS.result_shape(t1_shape, t2_shape)
+    elif op == OP.BCE_WITH_LOGITS:
+        return BCE_WITH_LOGITS.result_shape(t1_shape, t2_shape)
     elif op == OP.RMSNORM:
         return RMSNORM.result_shape(t1_shape, t2_shape)
     else:
@@ -240,6 +272,12 @@ def static_result_shape(
         return FMA.result_shape(t1_shape, t2_shape, t3_shape)
     elif op == OP.LAYERNORM:
         return LAYERNORM.result_shape(t1_shape, t2_shape, t3_shape)
+    elif op == OP.GROUPNORM:
+        return GROUPNORM.result_shape(t1_shape, t2_shape, t3_shape, attributes)
+    elif op == OP.CONVTRANSPOSE2D:
+        return CONVTRANSPOSE2D.result_shape(
+            t1_shape, t2_shape, t3_shape, attributes
+        )
     elif op == OP.DOT_ADD:
         return DOT_ADD.result_shape(t1_shape, t2_shape, t3_shape)
     elif op == OP.ADD_RMSNORM:
@@ -347,6 +385,13 @@ def forward_op[
         TRANSPOSE.forward[t1_shape, attributes](res, t1)
     elif op == OP.MAXPOOL2D:
         MAXPOOL2D.forward[t1_shape, attributes](res, t1)
+    elif op == OP.AVGPOOL2D:
+        comptime if dt.is_floating_point():
+            AVGPOOL2D.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.AVGPOOL2D requires floating-point dtype, got {dt}"
     elif op == OP.CLIP:
         CLIP.forward[t1_shape, attributes](res, t1)
     elif op == OP.SQUEEZE:
@@ -369,6 +414,27 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.GELU requires floating-point dtype, got {dt}"
+    elif op == OP.ELU:
+        comptime if dt.is_floating_point():
+            ELU.forward[t1_shape, attributes](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.ELU requires floating-point dtype, got {dt}"
+    elif op == OP.MISH:
+        comptime if dt.is_floating_point():
+            MISH.forward[t1_shape](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.MISH requires floating-point dtype, got {dt}"
+    elif op == OP.HARDSWISH:
+        comptime if dt.is_floating_point():
+            HARDSWISH.forward[t1_shape](res, t1)
+        else:
+            comptime assert (
+                False
+            ), t"OP.HARDSWISH requires floating-point dtype, got {dt}"
     elif op == OP.ROPE:
         comptime if dt.is_floating_point():
             ROPE.forward[t1_shape, attributes](res, t1)
@@ -436,6 +502,27 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.RMSNORM requires floating-point dtype, got {dt}"
+    elif op == OP.L1_LOSS:
+        comptime if dt.is_floating_point():
+            L1_LOSS.forward[t1_shape, t2_shape](res, t1, t2)
+        else:
+            comptime assert (
+                False
+            ), t"OP.L1_LOSS requires floating-point dtype, got {dt}"
+    elif op == OP.HUBER_LOSS:
+        comptime if dt.is_floating_point():
+            HUBER_LOSS.forward[t1_shape, t2_shape, attributes](res, t1, t2)
+        else:
+            comptime assert (
+                False
+            ), t"OP.HUBER_LOSS requires floating-point dtype, got {dt}"
+    elif op == OP.BCE_WITH_LOGITS:
+        comptime if dt.is_floating_point():
+            BCE_WITH_LOGITS.forward[t1_shape, t2_shape](res, t1, t2)
+        else:
+            comptime assert (
+                False
+            ), t"OP.BCE_WITH_LOGITS requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -475,6 +562,24 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.LAYERNORM requires floating-point dtype, got {dt}"
+    elif op == OP.GROUPNORM:
+        comptime if dt.is_floating_point():
+            GROUPNORM.forward[t1_shape, t2_shape, t3_shape, attributes](
+                res, t1, t2, t3
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.GROUPNORM requires floating-point dtype, got {dt}"
+    elif op == OP.CONVTRANSPOSE2D:
+        comptime if dt.is_floating_point():
+            CONVTRANSPOSE2D.forward[t1_shape, t2_shape, t3_shape, attributes](
+                res, t1, t2, t3
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.CONVTRANSPOSE2D requires floating-point dtype, got {dt}"
     elif op == OP.DOT_ADD:
         DOT_ADD.forward[t1_shape, t2_shape, t3_shape](res, t1, t2, t3)
     else:
@@ -570,6 +675,13 @@ def backward_op[
         TRANSPOSE.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.MAXPOOL2D:
         MAXPOOL2D.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+    elif op == OP.AVGPOOL2D:
+        comptime if dt.is_floating_point():
+            AVGPOOL2D.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.AVGPOOL2D requires floating-point dtype, got {dt}"
     elif op == OP.CLIP:
         CLIP.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
     elif op == OP.SQUEEZE:
@@ -592,6 +704,27 @@ def backward_op[
             comptime assert (
                 False
             ), t"OP.GELU requires floating-point dtype, got {dt}"
+    elif op == OP.ELU:
+        comptime if dt.is_floating_point():
+            ELU.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.ELU requires floating-point dtype, got {dt}"
+    elif op == OP.MISH:
+        comptime if dt.is_floating_point():
+            MISH.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.MISH requires floating-point dtype, got {dt}"
+    elif op == OP.HARDSWISH:
+        comptime if dt.is_floating_point():
+            HARDSWISH.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.HARDSWISH requires floating-point dtype, got {dt}"
     elif op == OP.ROPE:
         comptime if dt.is_floating_point():
             ROPE.backward[ug_shape, t1_shape, attributes](ug, t1, grad)
@@ -661,6 +794,33 @@ def backward_op[
             comptime assert (
                 False
             ), t"OP.RMSNORM requires floating-point dtype, got {dt}"
+    elif op == OP.L1_LOSS:
+        comptime if dt.is_floating_point():
+            L1_LOSS.backward[tensor_id, ug_shape, t1_shape, t2_shape](
+                ug, t1, t2, grad
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.L1_LOSS requires floating-point dtype, got {dt}"
+    elif op == OP.HUBER_LOSS:
+        comptime if dt.is_floating_point():
+            HUBER_LOSS.backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, attributes
+            ](ug, t1, t2, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.HUBER_LOSS requires floating-point dtype, got {dt}"
+    elif op == OP.BCE_WITH_LOGITS:
+        comptime if dt.is_floating_point():
+            BCE_WITH_LOGITS.backward[tensor_id, ug_shape, t1_shape, t2_shape](
+                ug, t1, t2, grad
+            )
+        else:
+            comptime assert (
+                False
+            ), t"OP.BCE_WITH_LOGITS requires floating-point dtype, got {dt}"
     else:
         print("[ERROR] Operator not found.")
 
@@ -705,6 +865,24 @@ def backward_op[
             comptime assert (
                 False
             ), t"OP.LAYERNORM requires floating-point dtype, got {dt}"
+    elif op == OP.GROUPNORM:
+        comptime if dt.is_floating_point():
+            GROUPNORM.backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
+            ](ug, t1, t2, t3, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.GROUPNORM requires floating-point dtype, got {dt}"
+    elif op == OP.CONVTRANSPOSE2D:
+        comptime if dt.is_floating_point():
+            CONVTRANSPOSE2D.backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
+            ](ug, t1, t2, t3, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.CONVTRANSPOSE2D requires floating-point dtype, got {dt}"
     elif op == OP.DOT_ADD:
         DOT_ADD.backward[tensor_id, ug_shape, t1_shape, t2_shape, t3_shape](
             ug, t1, t2, t3, grad

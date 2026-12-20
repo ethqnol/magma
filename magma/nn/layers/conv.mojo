@@ -144,3 +144,117 @@ struct Conv2d(Copyable, Module, Movable):
                 Attribute("dilation", self.dilation),
             ),
         )
+
+
+struct ConvTranspose2d(Copyable, Module, Movable):
+    """2D transposed convolution module over NCHW tensors."""
+
+    var in_channels: Optional[Int]
+    """Expected input channels `C_in` (`None` infers on first call)."""
+    var out_channels: Int
+    """Number of output channels `C_out`."""
+    var kernel_size: IndexList[2]
+    """Spatial kernel size `(kH, kW)`."""
+    var stride: IndexList[2]
+    """Spatial stride `(sH, sW)`."""
+    var padding: IndexList[2]
+    """Padding `(pH, pW)` removed from each side of output."""
+    var output_padding: IndexList[2]
+    """Additional output size `(opH, opW)` added to one side."""
+    var dilation: IndexList[2]
+    """Kernel element spacing `(dH, dW)`."""
+    var weight: Optional[Symbol]
+    """Cached kernel symbol of shape `(C_in, C_out, kH, kW)`."""
+    var bias_sym: Optional[Symbol]
+    """Cached additive bias symbol of shape `(C_out,)` (`weight_decay=False`)."""
+
+    def __init__(
+        out self,
+        in_channels: Int,
+        out_channels: Int,
+        kernel_size: IndexList[2],
+        stride: IndexList[2] = IndexList[2](1),
+        padding: IndexList[2] = IndexList[2](0),
+        output_padding: IndexList[2] = IndexList[2](0),
+        dilation: IndexList[2] = IndexList[2](1),
+    ):
+        """Construct a ConvTranspose2d module with explicit channels."""
+        self.in_channels = in_channels
+        self.out_channels = out_channels
+        self.kernel_size = kernel_size
+        self.stride = stride
+        self.padding = padding
+        self.output_padding = output_padding
+        self.dilation = dilation
+        self.weight = None
+        self.bias_sym = None
+
+    def __init__(
+        out self,
+        out_channels: Int,
+        kernel_size: IndexList[2],
+        stride: IndexList[2] = IndexList[2](1),
+        padding: IndexList[2] = IndexList[2](0),
+        output_padding: IndexList[2] = IndexList[2](0),
+        dilation: IndexList[2] = IndexList[2](1),
+    ):
+        """Construct a ConvTranspose2d module inferring `in_channels`."""
+        self.in_channels = None
+        self.out_channels = out_channels
+        self.kernel_size = kernel_size
+        self.stride = stride
+        self.padding = padding
+        self.output_padding = output_padding
+        self.dilation = dilation
+        self.weight = None
+        self.bias_sym = None
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        var actual_in = x.shape[1]
+        if self.in_channels and actual_in != self.in_channels.value():
+            abort(
+                "ConvTranspose2d: input channel count does not match"
+                " in_channels"
+            )
+
+        if not self.weight:
+            var fan = Scalar[dtype](
+                self.out_channels * self.kernel_size[0] * self.kernel_size[1]
+            )
+            var bound = Float64(q_sqrt(fan))
+            self.weight = g.param(
+                TensorShape(
+                    actual_in,
+                    self.out_channels,
+                    self.kernel_size[0],
+                    self.kernel_size[1],
+                ),
+                init=Param("random_uniform", -bound, bound),
+                dtype=x.dtype,
+            )
+            self.bias_sym = g.param(
+                TensorShape(self.out_channels),
+                init=Param("random_uniform", -bound, bound),
+                weight_decay=False,
+                dtype=x.dtype,
+            )
+        else:
+            var w = self.weight.value()
+            if actual_in != w.shape[0] or x.dtype != w.dtype:
+                abort(
+                    "ConvTranspose2d: reused module input channels or dtype"
+                    " mismatch"
+                )
+
+        return g.op(
+            OP.CONVTRANSPOSE2D,
+            x,
+            self.weight.value(),
+            self.bias_sym.value(),
+            attributes=AttributeVector(
+                Attribute("padding", self.padding),
+                Attribute("output_padding", self.output_padding),
+                Attribute("stride", self.stride),
+                Attribute("dilation", self.dilation),
+            ),
+        )

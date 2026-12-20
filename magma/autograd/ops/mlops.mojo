@@ -1,5 +1,5 @@
 from std.algorithm.functional import vectorize
-from std.math import erf, exp, max, min, tanh
+from std.math import erf, exp, log, max, min, tanh
 from std.memory import unsafe_memcpy
 from std.utils.numerics import max_finite, min_finite
 from max.algorithm import parallelize
@@ -950,3 +950,215 @@ struct GELU:
                     grad_ptr.unsafe_store(idx, (acc + g * dgelu).cast[dt]())
 
             vectorize[nelts_of[acc_dt]()](ug_shape.num_elements(), vec_gelu_bw)
+
+
+struct ELU:
+    """Exponential Linear Unit operator: `x` if `x > 0` else `alpha*(e^x-1)`."""
+
+    @staticmethod
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
+        return t1_shape
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        //,
+        t1_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
+        """Forward pass of ELU activation."""
+        comptime alpha_f64 = attributes["alpha"].or_else(
+            Attribute("alpha", 1.0)
+        ).to_scalar[DType.float64]()
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var alpha = Scalar[acc_dt](alpha_f64)
+            var res_ptr = res.data()
+            var t1_ptr = t1.data()
+
+            def vec_elu[w: Int](idx: Int) {imm res_ptr, imm t1_ptr, imm alpha}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var zero = SIMD[acc_dt, w](0.0)
+                var one = SIMD[acc_dt, w](1.0)
+                var a = SIMD[acc_dt, w](alpha)
+                var y = x.gt(zero).select(x, a * (exp(x) - one))
+                res_ptr.unsafe_store(idx, y.cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](t1_shape.num_elements(), vec_elu)
+
+    @staticmethod
+    def backward[
+        dt: DType,
+        //,
+        ug_shape: TensorShape,
+        t1_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
+        """Backward pass of ELU activation."""
+        comptime alpha_f64 = attributes["alpha"].or_else(
+            Attribute("alpha", 1.0)
+        ).to_scalar[DType.float64]()
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var alpha = Scalar[acc_dt](alpha_f64)
+            var grad_ptr = grad.data()
+            var t1_ptr = t1.data()
+            var ug_ptr = ug.data()
+
+            def vec_elu_bw[
+                w: Int
+            ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr, imm alpha}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var g = ug_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var zero = SIMD[acc_dt, w](0.0)
+                var one = SIMD[acc_dt, w](1.0)
+                var a = SIMD[acc_dt, w](alpha)
+                var delu = x.gt(zero).select(one, a * exp(x))
+                var acc = grad_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                grad_ptr.unsafe_store(idx, (acc + g * delu).cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](ug_shape.num_elements(), vec_elu_bw)
+
+
+struct MISH:
+    """Mish activation operator: `x * tanh(softplus(x))`."""
+
+    @staticmethod
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
+        return t1_shape
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        //,
+        t1_shape: TensorShape,
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
+        """Forward pass of Mish activation."""
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var res_ptr = res.data()
+            var t1_ptr = t1.data()
+
+            def vec_mish[w: Int](idx: Int) {imm res_ptr, imm t1_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var zero = SIMD[acc_dt, w](0.0)
+                var one = SIMD[acc_dt, w](1.0)
+                var thresh = SIMD[acc_dt, w](20.0)
+                var sp = max(x, zero) + log(one + exp(-abs(x)))
+                var y = x.gt(thresh).select(x, x * tanh(sp))
+                res_ptr.unsafe_store(idx, y.cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](t1_shape.num_elements(), vec_mish)
+
+    @staticmethod
+    def backward[
+        dt: DType,
+        //,
+        ug_shape: TensorShape,
+        t1_shape: TensorShape,
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
+        """Backward pass of Mish activation."""
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var grad_ptr = grad.data()
+            var t1_ptr = t1.data()
+            var ug_ptr = ug.data()
+
+            def vec_mish_bw[
+                w: Int
+            ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var g = ug_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var zero = SIMD[acc_dt, w](0.0)
+                var one = SIMD[acc_dt, w](1.0)
+                var thresh = SIMD[acc_dt, w](20.0)
+                var sp = max(x, zero) + log(one + exp(-abs(x)))
+                var t = tanh(sp)
+                var s = SILU._sigmoid_safe(x)
+                var dmish = x.gt(thresh).select(one, t + x * (one - t * t) * s)
+                var acc = grad_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                grad_ptr.unsafe_store(idx, (acc + g * dmish).cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](ug_shape.num_elements(), vec_mish_bw)
+
+
+struct HARDSWISH:
+    """Hardswish activation operator: `x * clamp(x + 3, 0, 6) / 6`."""
+
+    @staticmethod
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
+        return t1_shape
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        //,
+        t1_shape: TensorShape,
+    ](
+        res: MutTensorView[dt, _], t1: ImmTensorView[dt, _]
+    ) where dt.is_floating_point():
+        """Forward pass of Hardswish activation."""
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var res_ptr = res.data()
+            var t1_ptr = t1.data()
+
+            def vec_hs[w: Int](idx: Int) {imm res_ptr, imm t1_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var zero = SIMD[acc_dt, w](0.0)
+                var neg3 = SIMD[acc_dt, w](-3.0)
+                var pos3 = SIMD[acc_dt, w](3.0)
+                var inv6 = SIMD[acc_dt, w](1.0 / 6.0)
+                var mid = x * (x + pos3) * inv6
+                var y = x.le(neg3).select(zero, x.ge(pos3).select(x, mid))
+                res_ptr.unsafe_store(idx, y.cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](t1_shape.num_elements(), vec_hs)
+
+    @staticmethod
+    def backward[
+        dt: DType,
+        //,
+        ug_shape: TensorShape,
+        t1_shape: TensorShape,
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
+        """Backward pass of Hardswish activation."""
+        comptime acc_dt = accum_dtype[dt]()
+        comptime if acc_dt.is_floating_point():
+            var grad_ptr = grad.data()
+            var t1_ptr = t1.data()
+            var ug_ptr = ug.data()
+
+            def vec_hs_bw[
+                w: Int
+            ](idx: Int) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
+                var x = t1_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var g = ug_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                var zero = SIMD[acc_dt, w](0.0)
+                var one = SIMD[acc_dt, w](1.0)
+                var two = SIMD[acc_dt, w](2.0)
+                var neg3 = SIMD[acc_dt, w](-3.0)
+                var pos3 = SIMD[acc_dt, w](3.0)
+                var inv6 = SIMD[acc_dt, w](1.0 / 6.0)
+                var dmid = (two * x + pos3) * inv6
+                var dhs = x.le(neg3).select(zero, x.ge(pos3).select(one, dmid))
+                var acc = grad_ptr.unsafe_load[width=w](idx).cast[acc_dt]()
+                grad_ptr.unsafe_store(idx, (acc + g * dhs).cast[dt]())
+
+            vectorize[nelts_of[acc_dt]()](ug_shape.num_elements(), vec_hs_bw)
