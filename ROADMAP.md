@@ -141,14 +141,17 @@ self-contained PRs with minimal ambiguity.
   required external libraries or `-Xlinker` flags. Do not hard-link BLAS by
   default and do not use runtime `DLHandle`/`OwnedDLHandle` loading.
 - **Pure-Mojo CPU kernel optimizations (default path):**
-  - **Preallocated in-place backward accumulation (`backward_into`):** Eliminate
-    per-op heap allocations and intermediate tensor copies in `Model.backward`
-    to speed up memory-bound norms (`LayerNorm`, `RMSNorm`), residual paths,
-    and end-to-end training steps.
-  - **Packed, register-blocked GEMM microkernel:** Add B-panel packing and
-    register-tiled FMA accumulation in `magma/autograd/ops/matmul.mojo`
-    (supporting `float32`, `float64`, `float16`, `bfloat16` across `linux-64`
-    and `osx-arm64`) to close the remaining large-GEMM gap vs vendor BLAS.
+  - **Preallocated in-place backward accumulation (`backward_into`):**
+    L2-aware `PARALLEL_ELEM_THRESHOLD` tuning (`131_072`, 512 KB `float32`),
+    single-pass fused `ADD_RMSNORM`/`ADD_LAYERNORM` serial backward, and
+    zero-alloc in-place norm/bias parameter backward are shipped; general
+    `backward_into` across all remaining ops remains open.
+  - **Packed, register-blocked GEMM microkernel (shipped):** K-blocked
+    (`GEMM_BLOCK_K = 64`), B-panel-packed, `6 x (2 * nelts)` register-tiled
+    FMA accumulation (with a zero-pack direct register-tiled path for
+    single-tile strips) in `magma/autograd/ops/matmul.mojo`, supporting
+    `float32`, `float64`, `float16`, and `bfloat16` across `linux-64` and
+    `osx-arm64`.
   - **`Conv2d` workspace reuse & direct/blocked kernels:** Border-only
     `im2col` zeroing, `1x1` zero-copy fast path, uninitialized batch scratch
     reuse, and parallel `grad_kernel` are shipped; direct/blocked spatial
