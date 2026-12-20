@@ -6,6 +6,7 @@ from magma import (
     Graph,
     ImmTensorView,
     OP,
+    PARALLEL_ELEM_THRESHOLD,
     Symbol,
     Tensor,
     TensorInput,
@@ -731,32 +732,95 @@ struct Model[
                 comptime req_b = b.trainable and F.is_floating_point()
                 comptime req_w = w.trainable and F.is_floating_point()
                 comptime same_ab = a == b
+                comptime D = a.shape[a.shape.rank() - 1]
+                comptime N = a.shape.num_elements() // D
+                comptime use_serial_fused = (
+                    a.shape.num_elements() < PARALLEL_ELEM_THRESHOLD or N < 2
+                )
 
-                comptime if (req_a or req_b) and F.is_floating_point():
-                    comptime da_sym = a if req_a else s
-                    comptime db_sym = s if (same_ab or not req_b) else b
-                    # SAFETY: `y`, `s`, `a`, `b` are distinct (same_ab -> s dummy).
-                    ADD_RMSNORM.backward_dx[
-                        req_a, req_b, same_ab, a.shape, w.shape, attrs
-                    ](
-                        self.parameters.grads.unsafe_disjoint_imm_view[F](y),
-                        self.parameters.grads.unsafe_disjoint_imm_view[F](s),
-                        self.parameters.tensors.unsafe_disjoint_imm_view[F](s),
-                        self.parameters.tensors.unsafe_disjoint_imm_view[F](w),
-                        self.parameters.grads.unsafe_disjoint_mut_view[F](
-                            da_sym
-                        ),
-                        self.parameters.grads.unsafe_disjoint_mut_view[F](
-                            db_sym
-                        ),
-                    )
-                comptime if req_w and F.is_floating_point():
-                    # SAFETY: `y`, `s`, `w` are distinct symbols.
-                    ADD_RMSNORM.backward_dw[a.shape, w.shape, attrs](
-                        self.parameters.grads.unsafe_disjoint_imm_view[F](y),
-                        self.parameters.tensors.unsafe_disjoint_imm_view[F](s),
-                        self.parameters.grads.unsafe_disjoint_mut_view[F](w),
-                    )
+                comptime if use_serial_fused:
+                    comptime if (
+                        req_a or req_b or req_w
+                    ) and F.is_floating_point():
+                        comptime ds_sym = s if (req_a or req_b) else y
+                        comptime da_sym = a if req_a else ds_sym
+                        comptime db_sym = b if (
+                            req_b and not same_ab
+                        ) else ds_sym
+                        comptime dw_sym = w if req_w else y
+                        # SAFETY: `y`, `s`, `a`, `b`, `w` are distinct
+                        # (dummies only used when corresponding req_* is False).
+                        ADD_RMSNORM.backward_all[
+                            req_a,
+                            req_b,
+                            req_w,
+                            same_ab,
+                            a.shape,
+                            w.shape,
+                            attrs,
+                        ](
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                y
+                            ),
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                ds_sym
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                w
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                da_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                db_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                dw_sym
+                            ),
+                        )
+                else:
+                    comptime if (req_a or req_b) and F.is_floating_point():
+                        comptime da_sym = a if req_a else s
+                        comptime db_sym = s if (same_ab or not req_b) else b
+                        # SAFETY: `y`, `s`, `a`, `b` are distinct (same_ab -> s dummy).
+                        ADD_RMSNORM.backward_dx[
+                            req_a, req_b, same_ab, a.shape, w.shape, attrs
+                        ](
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                y
+                            ),
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                w
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                da_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                db_sym
+                            ),
+                        )
+                    comptime if req_w and F.is_floating_point():
+                        # SAFETY: `y`, `s`, `w` are distinct symbols.
+                        ADD_RMSNORM.backward_dw[a.shape, w.shape, attrs](
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                y
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                w
+                            ),
+                        )
             elif op == OP.ADD_LAYERNORM:
                 comptime y = Self.g.nodes[reverse_i].outputs[0]
                 comptime s = Self.g.nodes[reverse_i].outputs[1]
@@ -770,48 +834,117 @@ struct Model[
                 comptime req_w = w.trainable and F.is_floating_point()
                 comptime req_bias = bias.trainable and F.is_floating_point()
                 comptime same_ab = a == b
+                comptime D = a.shape[a.shape.rank() - 1]
+                comptime N = a.shape.num_elements() // D
+                comptime use_serial_fused = (
+                    a.shape.num_elements() < PARALLEL_ELEM_THRESHOLD or N < 2
+                )
 
-                comptime if (req_a or req_b) and F.is_floating_point():
-                    comptime da_sym = a if req_a else s
-                    comptime db_sym = s if (same_ab or not req_b) else b
-                    # SAFETY: `y`, `s`, `a`, `b` are distinct (same_ab -> s dummy).
-                    ADD_LAYERNORM.backward_dx[
-                        req_a, req_b, same_ab, a.shape, w.shape, attrs
-                    ](
-                        self.parameters.grads.unsafe_disjoint_imm_view[F](y),
-                        self.parameters.grads.unsafe_disjoint_imm_view[F](s),
-                        self.parameters.tensors.unsafe_disjoint_imm_view[F](s),
-                        self.parameters.tensors.unsafe_disjoint_imm_view[F](w),
-                        self.parameters.grads.unsafe_disjoint_mut_view[F](
-                            da_sym
-                        ),
-                        self.parameters.grads.unsafe_disjoint_mut_view[F](
-                            db_sym
-                        ),
-                    )
-                comptime if (req_w or req_bias) and F.is_floating_point():
-                    comptime dw_sym = w if req_w else y
-                    comptime dbias_sym = bias if (
-                        req_bias and bias != dw_sym
-                    ) else y
-                    # SAFETY: `y`, `s`, `w`, `bias` are distinct symbols.
-                    ADD_LAYERNORM.backward_params[
-                        req_w,
-                        req_bias,
-                        a.shape,
-                        w.shape,
-                        bias.shape,
-                        attrs,
-                    ](
-                        self.parameters.grads.unsafe_disjoint_imm_view[F](y),
-                        self.parameters.tensors.unsafe_disjoint_imm_view[F](s),
-                        self.parameters.grads.unsafe_disjoint_mut_view[F](
-                            dw_sym
-                        ),
-                        self.parameters.grads.unsafe_disjoint_mut_view[F](
-                            dbias_sym
-                        ),
-                    )
+                comptime if use_serial_fused:
+                    comptime if (
+                        req_a or req_b or req_w or req_bias
+                    ) and F.is_floating_point():
+                        comptime ds_sym = s if (req_a or req_b) else y
+                        comptime da_sym = a if req_a else ds_sym
+                        comptime db_sym = b if (
+                            req_b and not same_ab
+                        ) else ds_sym
+                        comptime dw_sym = w if req_w else y
+                        comptime dbias_sym = bias if (
+                            req_bias and bias != dw_sym
+                        ) else y
+                        # SAFETY: `y`, `s`, `a`, `b`, `w`, `bias` are distinct
+                        # (dummies only used when corresponding req_* is False).
+                        ADD_LAYERNORM.backward_all[
+                            req_a,
+                            req_b,
+                            req_w,
+                            req_bias,
+                            same_ab,
+                            a.shape,
+                            w.shape,
+                            bias.shape,
+                            attrs,
+                        ](
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                y
+                            ),
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                ds_sym
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                w
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                da_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                db_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                dw_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                dbias_sym
+                            ),
+                        )
+                else:
+                    comptime if (req_a or req_b) and F.is_floating_point():
+                        comptime da_sym = a if req_a else s
+                        comptime db_sym = s if (same_ab or not req_b) else b
+                        # SAFETY: `y`, `s`, `a`, `b` are distinct (same_ab -> s dummy).
+                        ADD_LAYERNORM.backward_dx[
+                            req_a, req_b, same_ab, a.shape, w.shape, attrs
+                        ](
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                y
+                            ),
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                w
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                da_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                db_sym
+                            ),
+                        )
+                    comptime if (req_w or req_bias) and F.is_floating_point():
+                        comptime dw_sym = w if req_w else y
+                        comptime dbias_sym = bias if (
+                            req_bias and bias != dw_sym
+                        ) else y
+                        # SAFETY: `y`, `s`, `w`, `bias` are distinct symbols.
+                        ADD_LAYERNORM.backward_params[
+                            req_w,
+                            req_bias,
+                            a.shape,
+                            w.shape,
+                            bias.shape,
+                            attrs,
+                        ](
+                            self.parameters.grads.unsafe_disjoint_imm_view[F](
+                                y
+                            ),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[F](
+                                s
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                dw_sym
+                            ),
+                            self.parameters.grads.unsafe_disjoint_mut_view[F](
+                                dbias_sym
+                            ),
+                        )
             else:
                 comptime out = Self.g.nodes[reverse_i].outputs[0]
                 comptime t1 = Self.g.nodes[reverse_i].inputs[0]
