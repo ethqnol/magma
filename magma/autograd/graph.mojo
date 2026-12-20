@@ -298,6 +298,64 @@ struct Graph(Copyable, Movable):
         )
         return y
 
+    def batch_norm2d(
+        mut self,
+        x: Symbol,
+        weight: Symbol,
+        bias: Symbol,
+        running_mean: Symbol,
+        running_var: Symbol,
+        momentum: Float64 = 0.1,
+        eps: Float64 = 1e-5,
+    ) -> Symbol:
+        """Append a stateful BatchNorm2d node with saved stats outputs."""
+        if x.shape.rank() != 4:
+            abort("Graph.batch_norm2d: input must be 4D (N, C, H, W)")
+        var C = x.shape[1]
+        var ch_shape = TensorShape(C)
+        if (
+            weight.shape != ch_shape
+            or bias.shape != ch_shape
+            or running_mean.shape != ch_shape
+            or running_var.shape != ch_shape
+        ):
+            abort("Graph.batch_norm2d: channel buffers must have shape (C,)")
+        if (
+            weight.dtype != x.dtype
+            or bias.dtype != x.dtype
+            or running_mean.dtype != x.dtype
+            or running_var.dtype != x.dtype
+        ):
+            abort(
+                "Graph.batch_norm2d: all tensor dtypes must match input dtype"
+            )
+        var req_y = (
+            x.trainable or weight.trainable or bias.trainable
+        ) and x.dtype.is_floating_point()
+        var y = Symbol(self.symbol_count, x.dtype, x.shape, req_y)
+        self.symbol_count += 1
+        var save_dt = DType.float32 if (
+            x.dtype == DType.float16 or x.dtype == DType.bfloat16
+        ) else x.dtype
+        var save_mean = Symbol(self.symbol_count, save_dt, ch_shape, False)
+        self.symbol_count += 1
+        var save_invstd = Symbol(self.symbol_count, save_dt, ch_shape, False)
+        self.symbol_count += 1
+        var inputs: List[Symbol] = [x, weight, bias, running_mean, running_var]
+        var outputs: List[Symbol] = [y, save_mean, save_invstd]
+        self.nodes.append(
+            Node(
+                OP.BATCHNORM2D,
+                inputs^,
+                outputs^,
+                AttributeVector(
+                    Attribute("momentum", momentum),
+                    Attribute("eps", eps),
+                ),
+            )
+        )
+        return y
+
     def concat(mut self, *operands: Symbol, dim: Int = 0) -> Symbol:
         var attributes = AttributeVector(Attribute("dim", dim))
         var res_shape = dynamic_result_shape(OP.CONCAT, operands, attributes)[0]

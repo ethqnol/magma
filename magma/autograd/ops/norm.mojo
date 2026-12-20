@@ -1028,3 +1028,463 @@ struct GROUPNORM:
                 else:
                     for c in range(C):
                         db_ch(c)
+
+
+struct BATCHNORM2D:
+    """Stateful 2D Batch Normalization over `(N, C, H, W)` tensors."""
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        save_dt: DType,
+        //,
+        x_shape: TensorShape,
+        w_shape: TensorShape,
+        b_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        y: MutTensorView[dt, _],
+        save_mean: MutTensorView[save_dt, _],
+        save_invstd: MutTensorView[save_dt, _],
+        running_mean: MutTensorView[dt, _],
+        running_var: MutTensorView[dt, _],
+        x: ImmTensorView[dt, _],
+        weight: ImmTensorView[dt, _],
+        bias: ImmTensorView[dt, _],
+        training: Bool,
+    ) where (dt.is_floating_point() and save_dt.is_floating_point()):
+        """Compute BatchNorm2d forward pass and update running stats."""
+        comptime eps_f64 = attributes["eps"].or_else(
+            Attribute("eps", 1e-5)
+        ).to_scalar[DType.float64]()
+        comptime mom_f64 = attributes["momentum"].or_else(
+            Attribute("momentum", 0.1)
+        ).to_scalar[DType.float64]()
+        comptime N = x_shape[0]
+        comptime C = x_shape[1]
+        comptime S = x_shape[2] * x_shape[3]
+        comptime M = N * S
+        comptime total = N * C * S
+        comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
+
+        comptime if acc_dt.is_floating_point():
+            var eps = Scalar[acc_dt](eps_f64)
+            var momentum = Scalar[acc_dt](mom_f64)
+            var one_minus_m = Scalar[acc_dt](1.0) - momentum
+            var inv_m = Scalar[acc_dt](1.0 / Float64(M))
+            var bessel = Scalar[acc_dt](
+                Float64(M) / Float64(M - 1)
+            ) if M > 1 else Scalar[acc_dt](0.0)
+
+            var y_ptr = y.data()
+            var sm_ptr = save_mean.data()
+            var si_ptr = save_invstd.data()
+            var rm_ptr = running_mean.data()
+            var rv_ptr = running_var.data()
+            var x_ptr = x.data()
+            var w_ptr = weight.data()
+            var b_ptr = bias.data()
+
+            def run_ch(
+                c: Int,
+            ) {
+                imm y_ptr,
+                imm sm_ptr,
+                imm si_ptr,
+                imm rm_ptr,
+                imm rv_ptr,
+                imm x_ptr,
+                imm w_ptr,
+                imm b_ptr,
+                imm eps,
+                imm momentum,
+                imm one_minus_m,
+                imm inv_m,
+                imm bessel,
+                imm training,
+            }:
+                var mu: Scalar[acc_dt]
+                var invstd: Scalar[acc_dt]
+                if training:
+                    var sum_v = SIMD[acc_dt, width](0.0)
+                    var sum_t = Scalar[acc_dt](0.0)
+                    for n in range(N):
+                        var base = (n * C + c) * S
+
+                        def m_step[
+                            w_sz: Int
+                        ](s: Int) {mut sum_v, mut sum_t, imm x_ptr, imm base}:
+                            comptime if w_sz == width:
+                                sum_v += x_ptr.unsafe_load[width=width](
+                                    base + s
+                                ).cast[acc_dt]()
+                            else:
+                                sum_t += (
+                                    x_ptr.unsafe_load[width=w_sz](base + s)
+                                    .cast[acc_dt]()
+                                    .reduce_add()
+                                )
+
+                        vectorize[width](S, m_step)
+                    mu = (sum_v.reduce_add() + sum_t) * inv_m
+
+                    var var_v = SIMD[acc_dt, width](0.0)
+                    var var_t = Scalar[acc_dt](0.0)
+                    for n in range(N):
+                        var base = (n * C + c) * S
+
+                        def v_step[
+                            w_sz: Int
+                        ](s: Int) {
+                            mut var_v, mut var_t, imm x_ptr, imm base, imm mu
+                        }:
+                            comptime if w_sz == width:
+                                var diff = (
+                                    x_ptr.unsafe_load[width=width](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mu
+                                )
+                                var_v = diff.fma(diff, var_v)
+                            else:
+                                var diff = (
+                                    x_ptr.unsafe_load[width=w_sz](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mu
+                                )
+                                var_t += (diff * diff).reduce_add()
+
+                        vectorize[width](S, v_step)
+                    var var_biased = (var_v.reduce_add() + var_t) * inv_m
+                    invstd = Scalar[acc_dt](1.0) / sqrt(var_biased + eps)
+
+                    var var_unbiased = var_biased * bessel
+                    var old_rm = rm_ptr[unsafe_offset=c].cast[acc_dt]()
+                    var old_rv = rv_ptr[unsafe_offset=c].cast[acc_dt]()
+                    rm_ptr.unsafe_store(
+                        c, (one_minus_m * old_rm + momentum * mu).cast[dt]()
+                    )
+                    rv_ptr.unsafe_store(
+                        c,
+                        (one_minus_m * old_rv + momentum * var_unbiased).cast[
+                            dt
+                        ](),
+                    )
+                else:
+                    mu = rm_ptr[unsafe_offset=c].cast[acc_dt]()
+                    invstd = Scalar[acc_dt](1.0) / sqrt(
+                        rv_ptr[unsafe_offset=c].cast[acc_dt]() + eps
+                    )
+
+                sm_ptr.unsafe_store(c, mu.cast[save_dt]())
+                si_ptr.unsafe_store(c, invstd.cast[save_dt]())
+
+                var gamma = w_ptr[unsafe_offset=c].cast[acc_dt]()
+                var beta = b_ptr[unsafe_offset=c].cast[acc_dt]()
+                for n in range(N):
+                    var base = (n * C + c) * S
+
+                    def n_step[
+                        w_sz: Int
+                    ](s: Int) {
+                        imm x_ptr,
+                        imm y_ptr,
+                        imm base,
+                        imm mu,
+                        imm invstd,
+                        imm gamma,
+                        imm beta,
+                    }:
+                        var x_v = x_ptr.unsafe_load[width=w_sz](base + s).cast[
+                            acc_dt
+                        ]()
+                        var y_v = (x_v - mu) * invstd * gamma + beta
+                        y_ptr.unsafe_store(base + s, y_v.cast[dt]())
+
+                    vectorize[width](S, n_step)
+
+            comptime if total >= PARALLEL_ELEM_THRESHOLD and C >= 2:
+                parallelize(run_ch, C)
+            else:
+                for c in range(C):
+                    run_ch(c)
+
+    @staticmethod
+    def backward_dx[
+        dt: DType,
+        save_dt: DType,
+        //,
+        x_shape: TensorShape,
+        w_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        ug: ImmTensorView[dt, _],
+        x: ImmTensorView[dt, _],
+        weight: ImmTensorView[dt, _],
+        save_mean: ImmTensorView[save_dt, _],
+        save_invstd: ImmTensorView[save_dt, _],
+        grad_x: MutTensorView[dt, _],
+        training: Bool,
+    ) where (dt.is_floating_point() and save_dt.is_floating_point()):
+        """Accumulate input gradient `grad_x` for BatchNorm2d."""
+        comptime N = x_shape[0]
+        comptime C = x_shape[1]
+        comptime S = x_shape[2] * x_shape[3]
+        comptime M = N * S
+        comptime total = N * C * S
+        comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
+
+        comptime if acc_dt.is_floating_point():
+            var inv_m = Scalar[acc_dt](1.0 / Float64(M))
+            var ug_ptr = ug.data()
+            var x_ptr = x.data()
+            var w_ptr = weight.data()
+            var sm_ptr = save_mean.data()
+            var si_ptr = save_invstd.data()
+            var gx_ptr = grad_x.data()
+
+            def dx_ch(
+                c: Int,
+            ) {
+                imm ug_ptr,
+                imm x_ptr,
+                imm w_ptr,
+                imm sm_ptr,
+                imm si_ptr,
+                imm gx_ptr,
+                imm inv_m,
+                imm training,
+            }:
+                var mu = sm_ptr[unsafe_offset=c].cast[acc_dt]()
+                var invstd = si_ptr[unsafe_offset=c].cast[acc_dt]()
+                var gamma = w_ptr[unsafe_offset=c].cast[acc_dt]()
+                var scale = gamma * invstd
+
+                if training:
+                    var sum_dy_v = SIMD[acc_dt, width](0.0)
+                    var sum_dy_t = Scalar[acc_dt](0.0)
+                    var sum_dyx_v = SIMD[acc_dt, width](0.0)
+                    var sum_dyx_t = Scalar[acc_dt](0.0)
+                    for n in range(N):
+                        var base = (n * C + c) * S
+
+                        def red_step[
+                            w_sz: Int
+                        ](s: Int) {
+                            mut sum_dy_v,
+                            mut sum_dy_t,
+                            mut sum_dyx_v,
+                            mut sum_dyx_t,
+                            imm ug_ptr,
+                            imm x_ptr,
+                            imm base,
+                            imm mu,
+                            imm invstd,
+                        }:
+                            comptime if w_sz == width:
+                                var dy = ug_ptr.unsafe_load[width=width](
+                                    base + s
+                                ).cast[acc_dt]()
+                                var xhat = (
+                                    x_ptr.unsafe_load[width=width](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mu
+                                ) * invstd
+                                sum_dy_v += dy
+                                sum_dyx_v = dy.fma(xhat, sum_dyx_v)
+                            else:
+                                var dy = ug_ptr.unsafe_load[width=w_sz](
+                                    base + s
+                                ).cast[acc_dt]()
+                                var xhat = (
+                                    x_ptr.unsafe_load[width=w_sz](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mu
+                                ) * invstd
+                                sum_dy_t += dy.reduce_add()
+                                sum_dyx_t += (dy * xhat).reduce_add()
+
+                        vectorize[width](S, red_step)
+
+                    var mean_dy = (sum_dy_v.reduce_add() + sum_dy_t) * inv_m
+                    var mean_dyx = (sum_dyx_v.reduce_add() + sum_dyx_t) * inv_m
+
+                    for n in range(N):
+                        var base = (n * C + c) * S
+
+                        def write_step[
+                            w_sz: Int
+                        ](s: Int) {
+                            imm ug_ptr,
+                            imm x_ptr,
+                            imm gx_ptr,
+                            imm base,
+                            imm mu,
+                            imm invstd,
+                            imm scale,
+                            imm mean_dy,
+                            imm mean_dyx,
+                        }:
+                            var dy = ug_ptr.unsafe_load[width=w_sz](
+                                base + s
+                            ).cast[acc_dt]()
+                            var xhat = (
+                                x_ptr.unsafe_load[width=w_sz](base + s).cast[
+                                    acc_dt
+                                ]()
+                                - mu
+                            ) * invstd
+                            var dx = scale * (dy - mean_dy - xhat * mean_dyx)
+                            var old = gx_ptr.unsafe_load[width=w_sz](
+                                base + s
+                            ).cast[acc_dt]()
+                            gx_ptr.unsafe_store(base + s, (old + dx).cast[dt]())
+
+                        vectorize[width](S, write_step)
+                else:
+                    for n in range(N):
+                        var base = (n * C + c) * S
+
+                        def eval_step[
+                            w_sz: Int
+                        ](s: Int) {imm ug_ptr, imm gx_ptr, imm base, imm scale}:
+                            var dy = ug_ptr.unsafe_load[width=w_sz](
+                                base + s
+                            ).cast[acc_dt]()
+                            var old = gx_ptr.unsafe_load[width=w_sz](
+                                base + s
+                            ).cast[acc_dt]()
+                            gx_ptr.unsafe_store(
+                                base + s, (old + dy * scale).cast[dt]()
+                            )
+
+                        vectorize[width](S, eval_step)
+
+            comptime if total >= PARALLEL_ELEM_THRESHOLD and C >= 2:
+                parallelize(dx_ch, C)
+            else:
+                for c in range(C):
+                    dx_ch(c)
+
+    @staticmethod
+    def backward_params[
+        dt: DType,
+        save_dt: DType,
+        //,
+        req_w: Bool,
+        req_b: Bool,
+        x_shape: TensorShape,
+    ](
+        ug: ImmTensorView[dt, _],
+        x: ImmTensorView[dt, _],
+        save_mean: ImmTensorView[save_dt, _],
+        save_invstd: ImmTensorView[save_dt, _],
+        grad_w: MutTensorView[dt, _],
+        grad_b: MutTensorView[dt, _],
+    ) where (dt.is_floating_point() and save_dt.is_floating_point()):
+        """Accumulate affine parameter gradients `grad_w` and `grad_b`."""
+        comptime N = x_shape[0]
+        comptime C = x_shape[1]
+        comptime S = x_shape[2] * x_shape[3]
+        comptime total = N * C * S
+        comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
+
+        comptime if acc_dt.is_floating_point():
+            var ug_ptr = ug.data()
+            var x_ptr = x.data()
+            var sm_ptr = save_mean.data()
+            var si_ptr = save_invstd.data()
+            var gw_ptr = grad_w.data()
+            var gb_ptr = grad_b.data()
+
+            def param_ch(
+                c: Int,
+            ) {
+                imm ug_ptr,
+                imm x_ptr,
+                imm sm_ptr,
+                imm si_ptr,
+                imm gw_ptr,
+                imm gb_ptr,
+            }:
+                var mu = sm_ptr[unsafe_offset=c].cast[acc_dt]()
+                var invstd = si_ptr[unsafe_offset=c].cast[acc_dt]()
+                var sum_dy_v = SIMD[acc_dt, width](0.0)
+                var sum_dy_t = Scalar[acc_dt](0.0)
+                var sum_dyx_v = SIMD[acc_dt, width](0.0)
+                var sum_dyx_t = Scalar[acc_dt](0.0)
+                for n in range(N):
+                    var base = (n * C + c) * S
+
+                    def p_step[
+                        w_sz: Int
+                    ](s: Int) {
+                        mut sum_dy_v,
+                        mut sum_dy_t,
+                        mut sum_dyx_v,
+                        mut sum_dyx_t,
+                        imm ug_ptr,
+                        imm x_ptr,
+                        imm base,
+                        imm mu,
+                        imm invstd,
+                    }:
+                        comptime if w_sz == width:
+                            var dy = ug_ptr.unsafe_load[width=width](
+                                base + s
+                            ).cast[acc_dt]()
+                            comptime if req_b:
+                                sum_dy_v += dy
+                            comptime if req_w:
+                                var xhat = (
+                                    x_ptr.unsafe_load[width=width](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mu
+                                ) * invstd
+                                sum_dyx_v = dy.fma(xhat, sum_dyx_v)
+                        else:
+                            var dy = ug_ptr.unsafe_load[width=w_sz](
+                                base + s
+                            ).cast[acc_dt]()
+                            comptime if req_b:
+                                sum_dy_t += dy.reduce_add()
+                            comptime if req_w:
+                                var xhat = (
+                                    x_ptr.unsafe_load[width=w_sz](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mu
+                                ) * invstd
+                                sum_dyx_t += (dy * xhat).reduce_add()
+
+                    vectorize[width](S, p_step)
+
+                comptime if req_w:
+                    var acc_w = sum_dyx_v.reduce_add() + sum_dyx_t
+                    gw_ptr.unsafe_store(
+                        c,
+                        (gw_ptr[unsafe_offset=c].cast[acc_dt]() + acc_w).cast[
+                            dt
+                        ](),
+                    )
+                comptime if req_b:
+                    var acc_b = sum_dy_v.reduce_add() + sum_dy_t
+                    gb_ptr.unsafe_store(
+                        c,
+                        (gb_ptr[unsafe_offset=c].cast[acc_dt]() + acc_b).cast[
+                            dt
+                        ](),
+                    )
+
+            comptime if total >= PARALLEL_ELEM_THRESHOLD and C >= 2:
+                parallelize(param_ch, C)
+            else:
+                for c in range(C):
+                    param_ch(c)

@@ -213,3 +213,92 @@ struct GroupNorm(Copyable, Module, Movable):
                 Attribute("eps", self.eps),
             ),
         )
+
+
+struct BatchNorm2d(Copyable, Module, Movable):
+    """Stateful 2D Batch Normalization over `(N, C, H, W)` tensors."""
+
+    var num_features: Optional[Int]
+    """Expected channel count `C` (`None` infers on first call)."""
+    var eps: Float64
+    """Stability constant added to variance inside the square root."""
+    var momentum: Float64
+    """Exponential moving average factor for running stats."""
+    var affine: Bool
+    """Whether learnable affine parameters `gamma`, `beta` are trainable."""
+    var weight: Optional[Symbol]
+    """Cached scale symbol `gamma` (`weight_decay=False`)."""
+    var bias_sym: Optional[Symbol]
+    """Cached shift symbol `beta` (`weight_decay=False`)."""
+    var running_mean: Optional[Symbol]
+    """Non-trainable running mean buffer of shape `(C,)`."""
+    var running_var: Optional[Symbol]
+    """Non-trainable running variance buffer of shape `(C,)`."""
+
+    def __init__(
+        out self,
+        num_features: Optional[Int] = None,
+        eps: Float64 = 1e-5,
+        momentum: Float64 = 0.1,
+        affine: Bool = True,
+    ):
+        """Construct a BatchNorm2d module."""
+        self.num_features = num_features
+        self.eps = eps
+        self.momentum = momentum
+        self.affine = affine
+        self.weight = None
+        self.bias_sym = None
+        self.running_mean = None
+        self.running_var = None
+
+    def forward(mut self, mut g: Graph, x: Symbol) -> Symbol:
+        if x.shape.rank() != 4:
+            abort("BatchNorm2d: input must be 4D (N, C, H, W)")
+        var C = x.shape[1]
+        if self.num_features and C != self.num_features.value():
+            abort("BatchNorm2d: input channels do not match num_features")
+
+        if not self.weight:
+            self.weight = g.param(
+                TensorShape(C),
+                init=Param(List[Float64](length=C, fill=1.0)),
+                trainable=self.affine,
+                weight_decay=False,
+                dtype=x.dtype,
+            )
+            self.bias_sym = g.param(
+                TensorShape(C),
+                init=Param(List[Float64](length=C, fill=0.0)),
+                trainable=self.affine,
+                weight_decay=False,
+                dtype=x.dtype,
+            )
+            self.running_mean = g.param(
+                TensorShape(C),
+                init=Param(List[Float64](length=C, fill=0.0)),
+                trainable=False,
+                weight_decay=False,
+                dtype=x.dtype,
+            )
+            self.running_var = g.param(
+                TensorShape(C),
+                init=Param(List[Float64](length=C, fill=1.0)),
+                trainable=False,
+                weight_decay=False,
+                dtype=x.dtype,
+            )
+        else:
+            var w = self.weight.value()
+            if C != w.shape[0] or x.dtype != w.dtype:
+                abort("BatchNorm2d: reused module channels or dtype mismatch")
+
+        return g.batch_norm2d(
+            x,
+            self.weight.value(),
+            self.bias_sym.value(),
+            self.running_mean.value(),
+            self.running_var.value(),
+            momentum=self.momentum,
+            eps=self.eps,
+        )

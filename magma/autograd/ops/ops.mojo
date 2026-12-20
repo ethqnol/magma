@@ -50,7 +50,7 @@ from .mlops import (
     TANH,
     UNSQUEEZE,
 )
-from .norm import GROUPNORM, LAYERNORM, RMSNORM
+from .norm import BATCHNORM2D, GROUPNORM, LAYERNORM, RMSNORM
 from .pool import AVGPOOL2D, MAXPOOL2D
 
 
@@ -107,6 +107,7 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime AVGPOOL2D = OP(49, "AVGPOOL2D")
     comptime GROUPNORM = OP(50, "GROUPNORM")
     comptime CONVTRANSPOSE2D = OP(51, "CONVTRANSPOSE2D")
+    comptime BATCHNORM2D = OP(52, "BATCHNORM2D")
 
     var id: UInt8
     var name: Bytes[16]

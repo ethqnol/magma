@@ -14,7 +14,7 @@ from .layers.linear import Linear
 from .layers.conv import Conv2d, ConvTranspose2d
 from .layers.dropout import Dropout
 from .layers.embedding import Embedding
-from .layers.norm import GroupNorm, LayerNorm, RMSNorm
+from .layers.norm import BatchNorm2d, GroupNorm, LayerNorm, RMSNorm
 from .layers.pool import AvgPool2d, MaxPool2d
 from .layers.swiglu import SwiGLU
 

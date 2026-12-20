@@ -59,6 +59,19 @@ def _mark_backward_saved(
                 _pin_symbol(node.outputs[1], pinned, n_syms)
             continue
 
+        if op == OP.BATCHNORM2D:
+            if len(node.inputs) >= 3 and len(node.outputs) >= 3:
+                if (
+                    _requires_grad(node.inputs[0])
+                    or _requires_grad(node.inputs[1])
+                    or _requires_grad(node.inputs[2])
+                ):
+                    _pin_symbol(node.inputs[0], pinned, n_syms)
+                    _pin_symbol(node.inputs[1], pinned, n_syms)
+                    _pin_symbol(node.outputs[1], pinned, n_syms)
+                    _pin_symbol(node.outputs[2], pinned, n_syms)
+            continue
+
         if (
             op == OP.EXP
             or op == OP.LOG
