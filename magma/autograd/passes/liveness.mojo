@@ -45,6 +45,7 @@ def _mark_backward_saved(
             or op == OP.CAST
             or op == OP.ROPE
             or op == OP.CAUSAL_MASK
+            or op == OP.AVGPOOL2D
         ):
             continue
 
@@ -135,7 +136,7 @@ def _mark_backward_saved(
                 _pin_symbol(node.inputs[1], pinned, n_syms)
             continue
 
-        if op == OP.LAYERNORM or op == OP.RMSNORM:
+        if op == OP.LAYERNORM or op == OP.RMSNORM or op == OP.GROUPNORM:
             if len(node.inputs) >= 2:
                 if _requires_grad(node.inputs[0]):
                     _pin_symbol(node.inputs[0], pinned, n_syms)

@@ -650,3 +650,381 @@ struct RMSNORM:
                     )
 
                 vectorize[width](D, flush_w)
+
+
+struct GROUPNORM:
+    """Group Normalization over `(N, C, ...)` split into `G` channel groups."""
+
+    @staticmethod
+    def result_shape(
+        x_shape: TensorShape,
+        w_shape: TensorShape,
+        b_shape: TensorShape,
+        attributes: AttributeVector,
+    ) -> TensorShape:
+        """Validate group/channel shapes and return `x_shape`."""
+        if x_shape.rank() < 2:
+            abort("GROUPNORM requires input rank >= 2")
+        var num_groups = (
+            attributes["num_groups"]
+            .or_else(Attribute("num_groups", 1))
+            .to_int()
+        )
+        var C = x_shape[1]
+        if num_groups <= 0 or C % num_groups != 0:
+            abort("GROUPNORM requires num_groups > 0 dividing C")
+        if (
+            w_shape.rank() != 1
+            or b_shape.rank() != 1
+            or w_shape[0] != C
+            or b_shape[0] != C
+        ):
+            abort("GROUPNORM weight and bias must have shape (C,)")
+        return x_shape
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        //,
+        x_shape: TensorShape,
+        w_shape: TensorShape,
+        b_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        res: MutTensorView[dt, _],
+        x: ImmTensorView[dt, _],
+        weight: ImmTensorView[dt, _],
+        bias: ImmTensorView[dt, _],
+    ) where dt.is_floating_point():
+        """Compute group-normalized output with affine scale and shift."""
+        comptime G = attributes["num_groups"].or_else(
+            Attribute("num_groups", 1)
+        ).to_int()
+        comptime eps_f64 = attributes["eps"].or_else(
+            Attribute("eps", 1e-5)
+        ).to_scalar[DType.float64]()
+        comptime N = x_shape[0]
+        comptime C = x_shape[1]
+        comptime total = x_shape.num_elements()
+        comptime S = total // (N * C)
+        comptime C_g = C // G
+        comptime M = C_g * S
+        comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
+
+        comptime if acc_dt.is_floating_point():
+            var eps = Scalar[acc_dt](eps_f64)
+            var x_ptr = x.data()
+            var w_ptr = weight.data()
+            var b_ptr = bias.data()
+            var y_ptr = res.data()
+
+            def run_group(
+                ng: Int,
+            ) {imm x_ptr, imm w_ptr, imm b_ptr, imm y_ptr, imm eps}:
+                var g = ng % G
+                var g_base = ng * M
+                var stats = _row_mean_rstd[dt, acc_dt](x_ptr, g_base, M, eps)
+                var mean = stats[0]
+                var rstd = stats[1]
+                for cl in range(C_g):
+                    var c = g * C_g + cl
+                    var gamma = w_ptr[unsafe_offset=c].cast[acc_dt]()
+                    var beta = b_ptr[unsafe_offset=c].cast[acc_dt]()
+                    var base = g_base + cl * S
+
+                    def norm_step[
+                        w_sz: Int
+                    ](s: Int) {
+                        imm x_ptr,
+                        imm y_ptr,
+                        imm base,
+                        imm mean,
+                        imm rstd,
+                        imm gamma,
+                        imm beta,
+                    }:
+                        var x_v = x_ptr.unsafe_load[width=w_sz](base + s).cast[
+                            acc_dt
+                        ]()
+                        var xhat = (x_v - mean) * rstd
+                        y_ptr.unsafe_store(
+                            base + s, (xhat * gamma + beta).cast[dt]()
+                        )
+
+                    vectorize[width](S, norm_step)
+
+            comptime if total >= PARALLEL_ELEM_THRESHOLD and N * G >= 2:
+                parallelize(run_group, N * G)
+            else:
+                for ng in range(N * G):
+                    run_group(ng)
+
+    @staticmethod
+    def backward[
+        dt: DType,
+        //,
+        tensor_id: Int,
+        ug_shape: TensorShape,
+        x_shape: TensorShape,
+        w_shape: TensorShape,
+        b_shape: TensorShape,
+        attributes: AttributeVector,
+    ](
+        ug: ImmTensorView[dt, _],
+        x: ImmTensorView[dt, _],
+        weight: ImmTensorView[dt, _],
+        bias: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ) where dt.is_floating_point():
+        """Accumulate gradients for GROUPNORM (`dx`, `dgamma`, or `dbeta`)."""
+        comptime G = attributes["num_groups"].or_else(
+            Attribute("num_groups", 1)
+        ).to_int()
+        comptime eps_f64 = attributes["eps"].or_else(
+            Attribute("eps", 1e-5)
+        ).to_scalar[DType.float64]()
+        comptime N = x_shape[0]
+        comptime C = x_shape[1]
+        comptime total = x_shape.num_elements()
+        comptime S = total // (N * C)
+        comptime C_g = C // G
+        comptime M = C_g * S
+        comptime acc_dt = accum_dtype[dt]()
+        comptime width = nelts_of[dt]()
+
+        comptime if acc_dt.is_floating_point():
+            var eps = Scalar[acc_dt](eps_f64)
+            var ug_ptr = ug.data()
+            var x_ptr = x.data()
+            var w_ptr = weight.data()
+            var g_ptr = grad.data()
+
+            comptime if tensor_id == 0:
+                var inv_m = Scalar[acc_dt](1.0 / Float64(M))
+
+                def dx_group(
+                    ng: Int,
+                ) {
+                    imm ug_ptr,
+                    imm x_ptr,
+                    imm w_ptr,
+                    imm g_ptr,
+                    imm eps,
+                    imm inv_m,
+                }:
+                    var g = ng % G
+                    var g_base = ng * M
+                    var stats = _row_mean_rstd[dt, acc_dt](
+                        x_ptr, g_base, M, eps
+                    )
+                    var mean = stats[0]
+                    var rstd = stats[1]
+
+                    var sum_gw_v = SIMD[acc_dt, width](0.0)
+                    var sum_gw_t = Scalar[acc_dt](0.0)
+                    var sum_gwx_v = SIMD[acc_dt, width](0.0)
+                    var sum_gwx_t = Scalar[acc_dt](0.0)
+                    for cl in range(C_g):
+                        var c = g * C_g + cl
+                        var gamma = w_ptr[unsafe_offset=c].cast[acc_dt]()
+                        var base = g_base + cl * S
+
+                        def red_step[
+                            w_sz: Int
+                        ](s: Int) {
+                            mut sum_gw_v,
+                            mut sum_gw_t,
+                            mut sum_gwx_v,
+                            mut sum_gwx_t,
+                            imm ug_ptr,
+                            imm x_ptr,
+                            imm base,
+                            imm mean,
+                            imm rstd,
+                            imm gamma,
+                        }:
+                            comptime if w_sz == width:
+                                var xhat = (
+                                    x_ptr.unsafe_load[width=width](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mean
+                                ) * rstd
+                                var gw = (
+                                    ug_ptr.unsafe_load[width=width](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    * gamma
+                                )
+                                sum_gw_v += gw
+                                sum_gwx_v = gw.fma(xhat, sum_gwx_v)
+                            else:
+                                var xhat = (
+                                    x_ptr.unsafe_load[width=w_sz](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    - mean
+                                ) * rstd
+                                var gw = (
+                                    ug_ptr.unsafe_load[width=w_sz](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    * gamma
+                                )
+                                sum_gw_t += gw.reduce_add()
+                                sum_gwx_t += (gw * xhat).reduce_add()
+
+                        vectorize[width](S, red_step)
+
+                    var sum_gw = (sum_gw_v.reduce_add() + sum_gw_t) * inv_m
+                    var sum_gwx = (sum_gwx_v.reduce_add() + sum_gwx_t) * inv_m
+
+                    for cl in range(C_g):
+                        var c = g * C_g + cl
+                        var gamma = w_ptr[unsafe_offset=c].cast[acc_dt]()
+                        var base = g_base + cl * S
+
+                        def dx_step[
+                            w_sz: Int
+                        ](s: Int) {
+                            imm ug_ptr,
+                            imm x_ptr,
+                            imm g_ptr,
+                            imm base,
+                            imm mean,
+                            imm rstd,
+                            imm gamma,
+                            imm sum_gw,
+                            imm sum_gwx,
+                        }:
+                            var xhat = (
+                                x_ptr.unsafe_load[width=w_sz](base + s).cast[
+                                    acc_dt
+                                ]()
+                                - mean
+                            ) * rstd
+                            var gw = (
+                                ug_ptr.unsafe_load[width=w_sz](base + s).cast[
+                                    acc_dt
+                                ]()
+                                * gamma
+                            )
+                            var dx = rstd * (gw - sum_gw - xhat * sum_gwx)
+                            var old = g_ptr.unsafe_load[width=w_sz](
+                                base + s
+                            ).cast[acc_dt]()
+                            g_ptr.unsafe_store(base + s, (old + dx).cast[dt]())
+
+                        vectorize[width](S, dx_step)
+
+                comptime if total >= PARALLEL_ELEM_THRESHOLD and N * G >= 2:
+                    parallelize(dx_group, N * G)
+                else:
+                    for ng in range(N * G):
+                        dx_group(ng)
+
+            elif tensor_id == 1:
+
+                def dw_group(
+                    g: Int,
+                ) {imm ug_ptr, imm x_ptr, imm g_ptr, imm eps}:
+                    for cl in range(C_g):
+                        var c = g * C_g + cl
+                        var acc = Scalar[acc_dt](0.0)
+                        for n in range(N):
+                            var g_base = (n * G + g) * M
+                            var stats = _row_mean_rstd[dt, acc_dt](
+                                x_ptr, g_base, M, eps
+                            )
+                            var mean = stats[0]
+                            var rstd = stats[1]
+                            var base = g_base + cl * S
+                            var v_acc = SIMD[acc_dt, width](0.0)
+                            var t_acc = Scalar[acc_dt](0.0)
+
+                            def dw_step[
+                                w_sz: Int
+                            ](s: Int) {
+                                mut v_acc,
+                                mut t_acc,
+                                imm ug_ptr,
+                                imm x_ptr,
+                                imm base,
+                                imm mean,
+                                imm rstd,
+                            }:
+                                comptime if w_sz == width:
+                                    var xhat = (
+                                        x_ptr.unsafe_load[width=width](
+                                            base + s
+                                        ).cast[acc_dt]()
+                                        - mean
+                                    ) * rstd
+                                    var du = ug_ptr.unsafe_load[width=width](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    v_acc = du.fma(xhat, v_acc)
+                                else:
+                                    var xhat = (
+                                        x_ptr.unsafe_load[width=w_sz](
+                                            base + s
+                                        ).cast[acc_dt]()
+                                        - mean
+                                    ) * rstd
+                                    var du = ug_ptr.unsafe_load[width=w_sz](
+                                        base + s
+                                    ).cast[acc_dt]()
+                                    t_acc += (du * xhat).reduce_add()
+
+                            vectorize[width](S, dw_step)
+                            acc += v_acc.reduce_add() + t_acc
+                        g_ptr.unsafe_store(
+                            c,
+                            (g_ptr[unsafe_offset=c].cast[acc_dt]() + acc).cast[
+                                dt
+                            ](),
+                        )
+
+                comptime if total >= PARALLEL_ELEM_THRESHOLD and G >= 2:
+                    parallelize(dw_group, G)
+                else:
+                    for g in range(G):
+                        dw_group(g)
+
+            else:
+
+                def db_ch(c: Int) {imm ug_ptr, imm g_ptr}:
+                    var v_acc = SIMD[acc_dt, width](0.0)
+                    var t_acc = Scalar[acc_dt](0.0)
+                    for n in range(N):
+                        var base = (n * C + c) * S
+
+                        def db_step[
+                            w_sz: Int
+                        ](s: Int) {mut v_acc, mut t_acc, imm ug_ptr, imm base}:
+                            comptime if w_sz == width:
+                                v_acc += ug_ptr.unsafe_load[width=width](
+                                    base + s
+                                ).cast[acc_dt]()
+                            else:
+                                t_acc += (
+                                    ug_ptr.unsafe_load[width=w_sz](base + s)
+                                    .cast[acc_dt]()
+                                    .reduce_add()
+                                )
+
+                        vectorize[width](S, db_step)
+                    var acc = v_acc.reduce_add() + t_acc
+                    g_ptr.unsafe_store(
+                        c,
+                        (g_ptr[unsafe_offset=c].cast[acc_dt]() + acc).cast[
+                            dt
+                        ](),
+                    )
+
+                comptime if total >= PARALLEL_ELEM_THRESHOLD and C >= 2:
+                    parallelize(db_ch, C)
+                else:
+                    for c in range(C):
+                        db_ch(c)
