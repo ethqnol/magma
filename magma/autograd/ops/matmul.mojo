@@ -241,6 +241,695 @@ def calculate_block_t2[
 
 comptime BLAS_GEMM_FLOPS = 1_000_000
 comptime USE_MAGMA_BLAS = get_defined_int["MAGMA_BLAS", 0]() != 0
+comptime GEMM_BLOCK_M = 6
+comptime GEMM_BLOCK_K = 64
+
+
+@always_inline
+def _pack_b_panel[
+    N: Int,
+    K: Int,
+    K_STEP: Int,
+    trans_b: Bool,
+    nelts: Int,
+    dt: DType,
+    acc_dt: DType,
+](
+    b_panel: MutPointer[Scalar[acc_dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bn: Int,
+    bk: Int,
+):
+    """Pack a `K_STEP x (2 * nelts)` panel of `B` into `acc_dt`."""
+    comptime BLOCK_N = 2 * nelts
+    comptime if trans_b:
+        for n in range(BLOCK_N):
+            var b_row = B.unsafe_offset((bn + n) * K + bk)
+            for kk in range(K_STEP):
+                b_panel.unsafe_store(
+                    kk * BLOCK_N + n, b_row[unsafe_offset=kk].cast[acc_dt]()
+                )
+    else:
+        for kk in range(K_STEP):
+            var b_off = (bk + kk) * N + bn
+            var p_off = kk * BLOCK_N
+            var b0 = B.unsafe_load[width=nelts](b_off).cast[acc_dt]()
+            var b1 = B.unsafe_load[width=nelts](b_off + nelts).cast[acc_dt]()
+            b_panel.unsafe_store(p_off, b0)
+            b_panel.unsafe_store(p_off + nelts, b1)
+
+
+@always_inline
+def _microkernel_6x2[
+    M: Int,
+    K: Int,
+    K_STEP: Int,
+    trans_a: Bool,
+    nelts: Int,
+    load_c: Bool,
+    dt: DType,
+    acc_dt: DType,
+](
+    c_tile: MutPointer[Scalar[acc_dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    b_panel: ImmPointer[Scalar[acc_dt], _],
+    bm: Int,
+    bk: Int,
+):
+    """Accumulate `6 x (2 * nelts)` tile using 12 SIMD registers."""
+    comptime BLOCK_N = 2 * nelts
+    var c00 = SIMD[acc_dt, nelts](0.0)
+    var c01 = SIMD[acc_dt, nelts](0.0)
+    var c10 = SIMD[acc_dt, nelts](0.0)
+    var c11 = SIMD[acc_dt, nelts](0.0)
+    var c20 = SIMD[acc_dt, nelts](0.0)
+    var c21 = SIMD[acc_dt, nelts](0.0)
+    var c30 = SIMD[acc_dt, nelts](0.0)
+    var c31 = SIMD[acc_dt, nelts](0.0)
+    var c40 = SIMD[acc_dt, nelts](0.0)
+    var c41 = SIMD[acc_dt, nelts](0.0)
+    var c50 = SIMD[acc_dt, nelts](0.0)
+    var c51 = SIMD[acc_dt, nelts](0.0)
+
+    comptime if load_c:
+        c00 = c_tile.unsafe_load[width=nelts](0 * BLOCK_N)
+        c01 = c_tile.unsafe_load[width=nelts](0 * BLOCK_N + nelts)
+        c10 = c_tile.unsafe_load[width=nelts](1 * BLOCK_N)
+        c11 = c_tile.unsafe_load[width=nelts](1 * BLOCK_N + nelts)
+        c20 = c_tile.unsafe_load[width=nelts](2 * BLOCK_N)
+        c21 = c_tile.unsafe_load[width=nelts](2 * BLOCK_N + nelts)
+        c30 = c_tile.unsafe_load[width=nelts](3 * BLOCK_N)
+        c31 = c_tile.unsafe_load[width=nelts](3 * BLOCK_N + nelts)
+        c40 = c_tile.unsafe_load[width=nelts](4 * BLOCK_N)
+        c41 = c_tile.unsafe_load[width=nelts](4 * BLOCK_N + nelts)
+        c50 = c_tile.unsafe_load[width=nelts](5 * BLOCK_N)
+        c51 = c_tile.unsafe_load[width=nelts](5 * BLOCK_N + nelts)
+
+    comptime if trans_a:
+        for kk in range(K_STEP):
+            var p_off = kk * BLOCK_N
+            var b0 = b_panel.unsafe_load[width=nelts](p_off)
+            var b1 = b_panel.unsafe_load[width=nelts](p_off + nelts)
+            var a_base = (bk + kk) * M + bm
+            var a0 = SIMD[acc_dt, nelts](
+                A[unsafe_offset=a_base + 0].cast[acc_dt]()
+            )
+            var a1 = SIMD[acc_dt, nelts](
+                A[unsafe_offset=a_base + 1].cast[acc_dt]()
+            )
+            var a2 = SIMD[acc_dt, nelts](
+                A[unsafe_offset=a_base + 2].cast[acc_dt]()
+            )
+            var a3 = SIMD[acc_dt, nelts](
+                A[unsafe_offset=a_base + 3].cast[acc_dt]()
+            )
+            var a4 = SIMD[acc_dt, nelts](
+                A[unsafe_offset=a_base + 4].cast[acc_dt]()
+            )
+            var a5 = SIMD[acc_dt, nelts](
+                A[unsafe_offset=a_base + 5].cast[acc_dt]()
+            )
+            c00 = a0.fma(b0, c00)
+            c01 = a0.fma(b1, c01)
+            c10 = a1.fma(b0, c10)
+            c11 = a1.fma(b1, c11)
+            c20 = a2.fma(b0, c20)
+            c21 = a2.fma(b1, c21)
+            c30 = a3.fma(b0, c30)
+            c31 = a3.fma(b1, c31)
+            c40 = a4.fma(b0, c40)
+            c41 = a4.fma(b1, c41)
+            c50 = a5.fma(b0, c50)
+            c51 = a5.fma(b1, c51)
+    else:
+        var a_p0 = A.unsafe_offset((bm + 0) * K + bk)
+        var a_p1 = A.unsafe_offset((bm + 1) * K + bk)
+        var a_p2 = A.unsafe_offset((bm + 2) * K + bk)
+        var a_p3 = A.unsafe_offset((bm + 3) * K + bk)
+        var a_p4 = A.unsafe_offset((bm + 4) * K + bk)
+        var a_p5 = A.unsafe_offset((bm + 5) * K + bk)
+        for kk in range(K_STEP):
+            var p_off = kk * BLOCK_N
+            var b0 = b_panel.unsafe_load[width=nelts](p_off)
+            var b1 = b_panel.unsafe_load[width=nelts](p_off + nelts)
+            var a0 = SIMD[acc_dt, nelts](a_p0[unsafe_offset=kk].cast[acc_dt]())
+            var a1 = SIMD[acc_dt, nelts](a_p1[unsafe_offset=kk].cast[acc_dt]())
+            var a2 = SIMD[acc_dt, nelts](a_p2[unsafe_offset=kk].cast[acc_dt]())
+            var a3 = SIMD[acc_dt, nelts](a_p3[unsafe_offset=kk].cast[acc_dt]())
+            var a4 = SIMD[acc_dt, nelts](a_p4[unsafe_offset=kk].cast[acc_dt]())
+            var a5 = SIMD[acc_dt, nelts](a_p5[unsafe_offset=kk].cast[acc_dt]())
+            c00 = a0.fma(b0, c00)
+            c01 = a0.fma(b1, c01)
+            c10 = a1.fma(b0, c10)
+            c11 = a1.fma(b1, c11)
+            c20 = a2.fma(b0, c20)
+            c21 = a2.fma(b1, c21)
+            c30 = a3.fma(b0, c30)
+            c31 = a3.fma(b1, c31)
+            c40 = a4.fma(b0, c40)
+            c41 = a4.fma(b1, c41)
+            c50 = a5.fma(b0, c50)
+            c51 = a5.fma(b1, c51)
+
+    c_tile.unsafe_store(0 * BLOCK_N, c00)
+    c_tile.unsafe_store(0 * BLOCK_N + nelts, c01)
+    c_tile.unsafe_store(1 * BLOCK_N, c10)
+    c_tile.unsafe_store(1 * BLOCK_N + nelts, c11)
+    c_tile.unsafe_store(2 * BLOCK_N, c20)
+    c_tile.unsafe_store(2 * BLOCK_N + nelts, c21)
+    c_tile.unsafe_store(3 * BLOCK_N, c30)
+    c_tile.unsafe_store(3 * BLOCK_N + nelts, c31)
+    c_tile.unsafe_store(4 * BLOCK_N, c40)
+    c_tile.unsafe_store(4 * BLOCK_N + nelts, c41)
+    c_tile.unsafe_store(5 * BLOCK_N, c50)
+    c_tile.unsafe_store(5 * BLOCK_N + nelts, c51)
+
+
+@always_inline
+def _store_tile_6x2[
+    N: Int,
+    nelts: Int,
+    accumulate: Bool,
+    has_bias: Bool,
+    dt: DType,
+    acc_dt: DType,
+](
+    C: MutPointer[Scalar[dt], _],
+    c_tile: ImmPointer[Scalar[acc_dt], _],
+    bias: ImmPointer[Scalar[dt], _],
+    bm: Int,
+    bn: Int,
+):
+    """Store a `6 x (2 * nelts)` accumulator tile into `C`."""
+    comptime BLOCK_N = 2 * nelts
+    comptime if has_bias:
+        var bv0 = bias.unsafe_load[width=nelts](bn).cast[acc_dt]()
+        var bv1 = bias.unsafe_load[width=nelts](bn + nelts).cast[acc_dt]()
+        comptime for m in range(GEMM_BLOCK_M):
+            var c_off = (bm + m) * N + bn
+            var t_off = m * BLOCK_N
+            C.unsafe_store(
+                c_off, (c_tile.unsafe_load[width=nelts](t_off) + bv0).cast[dt]()
+            )
+            C.unsafe_store(
+                c_off + nelts,
+                (c_tile.unsafe_load[width=nelts](t_off + nelts) + bv1).cast[
+                    dt
+                ](),
+            )
+    elif accumulate:
+        comptime for m in range(GEMM_BLOCK_M):
+            var c_off = (bm + m) * N + bn
+            var t_off = m * BLOCK_N
+            var v0 = C.unsafe_load[width=nelts](c_off).cast[
+                acc_dt
+            ]() + c_tile.unsafe_load[width=nelts](t_off)
+            var v1 = C.unsafe_load[width=nelts](c_off + nelts).cast[
+                acc_dt
+            ]() + c_tile.unsafe_load[width=nelts](t_off + nelts)
+            C.unsafe_store(c_off, v0.cast[dt]())
+            C.unsafe_store(c_off + nelts, v1.cast[dt]())
+    else:
+        comptime for m in range(GEMM_BLOCK_M):
+            var c_off = (bm + m) * N + bn
+            var t_off = m * BLOCK_N
+            C.unsafe_store(
+                c_off, c_tile.unsafe_load[width=nelts](t_off).cast[dt]()
+            )
+            C.unsafe_store(
+                c_off + nelts,
+                c_tile.unsafe_load[width=nelts](t_off + nelts).cast[dt](),
+            )
+
+
+@always_inline
+def _gemm_packed_strip[
+    M: Int,
+    N: Int,
+    K: Int,
+    S_M_CUR: Int,
+    trans_a: Bool,
+    trans_b: Bool,
+    accumulate: Bool,
+    has_bias: Bool,
+    nelts: Int,
+    dt: DType,
+](
+    C: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bias: ImmPointer[Scalar[dt], _],
+    bm: Int,
+    bn: Int,
+):
+    """Compute `S_M_CUR` 6-row micro-tiles sharing one packed B-panel."""
+    comptime acc_dt = accum_dtype[dt]()
+    comptime BLOCK_N = 2 * nelts
+    comptime TILE_ELEMS = GEMM_BLOCK_M * BLOCK_N
+    comptime K_FULL = K // GEMM_BLOCK_K
+    comptime K_REM = K % GEMM_BLOCK_K
+
+    comptime if S_M_CUR == 1 and not trans_b:
+        var c00 = SIMD[acc_dt, nelts](0.0)
+        var c01 = SIMD[acc_dt, nelts](0.0)
+        var c10 = SIMD[acc_dt, nelts](0.0)
+        var c11 = SIMD[acc_dt, nelts](0.0)
+        var c20 = SIMD[acc_dt, nelts](0.0)
+        var c21 = SIMD[acc_dt, nelts](0.0)
+        var c30 = SIMD[acc_dt, nelts](0.0)
+        var c31 = SIMD[acc_dt, nelts](0.0)
+        var c40 = SIMD[acc_dt, nelts](0.0)
+        var c41 = SIMD[acc_dt, nelts](0.0)
+        var c50 = SIMD[acc_dt, nelts](0.0)
+        var c51 = SIMD[acc_dt, nelts](0.0)
+
+        comptime if trans_a:
+            for k in range(K):
+                var b_off = k * N + bn
+                var b0 = B.unsafe_load[width=nelts](b_off).cast[acc_dt]()
+                var b1 = B.unsafe_load[width=nelts](b_off + nelts).cast[
+                    acc_dt
+                ]()
+                var a_base = k * M + bm
+                var a0 = SIMD[acc_dt, nelts](
+                    A[unsafe_offset=a_base + 0].cast[acc_dt]()
+                )
+                var a1 = SIMD[acc_dt, nelts](
+                    A[unsafe_offset=a_base + 1].cast[acc_dt]()
+                )
+                var a2 = SIMD[acc_dt, nelts](
+                    A[unsafe_offset=a_base + 2].cast[acc_dt]()
+                )
+                var a3 = SIMD[acc_dt, nelts](
+                    A[unsafe_offset=a_base + 3].cast[acc_dt]()
+                )
+                var a4 = SIMD[acc_dt, nelts](
+                    A[unsafe_offset=a_base + 4].cast[acc_dt]()
+                )
+                var a5 = SIMD[acc_dt, nelts](
+                    A[unsafe_offset=a_base + 5].cast[acc_dt]()
+                )
+                c00 = a0.fma(b0, c00)
+                c01 = a0.fma(b1, c01)
+                c10 = a1.fma(b0, c10)
+                c11 = a1.fma(b1, c11)
+                c20 = a2.fma(b0, c20)
+                c21 = a2.fma(b1, c21)
+                c30 = a3.fma(b0, c30)
+                c31 = a3.fma(b1, c31)
+                c40 = a4.fma(b0, c40)
+                c41 = a4.fma(b1, c41)
+                c50 = a5.fma(b0, c50)
+                c51 = a5.fma(b1, c51)
+        else:
+            var a_p0 = A.unsafe_offset((bm + 0) * K)
+            var a_p1 = A.unsafe_offset((bm + 1) * K)
+            var a_p2 = A.unsafe_offset((bm + 2) * K)
+            var a_p3 = A.unsafe_offset((bm + 3) * K)
+            var a_p4 = A.unsafe_offset((bm + 4) * K)
+            var a_p5 = A.unsafe_offset((bm + 5) * K)
+            for k in range(K):
+                var b_off = k * N + bn
+                var b0 = B.unsafe_load[width=nelts](b_off).cast[acc_dt]()
+                var b1 = B.unsafe_load[width=nelts](b_off + nelts).cast[
+                    acc_dt
+                ]()
+                var a0 = SIMD[acc_dt, nelts](
+                    a_p0[unsafe_offset=k].cast[acc_dt]()
+                )
+                var a1 = SIMD[acc_dt, nelts](
+                    a_p1[unsafe_offset=k].cast[acc_dt]()
+                )
+                var a2 = SIMD[acc_dt, nelts](
+                    a_p2[unsafe_offset=k].cast[acc_dt]()
+                )
+                var a3 = SIMD[acc_dt, nelts](
+                    a_p3[unsafe_offset=k].cast[acc_dt]()
+                )
+                var a4 = SIMD[acc_dt, nelts](
+                    a_p4[unsafe_offset=k].cast[acc_dt]()
+                )
+                var a5 = SIMD[acc_dt, nelts](
+                    a_p5[unsafe_offset=k].cast[acc_dt]()
+                )
+                c00 = a0.fma(b0, c00)
+                c01 = a0.fma(b1, c01)
+                c10 = a1.fma(b0, c10)
+                c11 = a1.fma(b1, c11)
+                c20 = a2.fma(b0, c20)
+                c21 = a2.fma(b1, c21)
+                c30 = a3.fma(b0, c30)
+                c31 = a3.fma(b1, c31)
+                c40 = a4.fma(b0, c40)
+                c41 = a4.fma(b1, c41)
+                c50 = a5.fma(b0, c50)
+                c51 = a5.fma(b1, c51)
+
+        comptime if has_bias:
+            var bv0 = bias.unsafe_load[width=nelts](bn).cast[acc_dt]()
+            var bv1 = bias.unsafe_load[width=nelts](bn + nelts).cast[acc_dt]()
+            C.unsafe_store((bm + 0) * N + bn, (c00 + bv0).cast[dt]())
+            C.unsafe_store((bm + 0) * N + bn + nelts, (c01 + bv1).cast[dt]())
+            C.unsafe_store((bm + 1) * N + bn, (c10 + bv0).cast[dt]())
+            C.unsafe_store((bm + 1) * N + bn + nelts, (c11 + bv1).cast[dt]())
+            C.unsafe_store((bm + 2) * N + bn, (c20 + bv0).cast[dt]())
+            C.unsafe_store((bm + 2) * N + bn + nelts, (c21 + bv1).cast[dt]())
+            C.unsafe_store((bm + 3) * N + bn, (c30 + bv0).cast[dt]())
+            C.unsafe_store((bm + 3) * N + bn + nelts, (c31 + bv1).cast[dt]())
+            C.unsafe_store((bm + 4) * N + bn, (c40 + bv0).cast[dt]())
+            C.unsafe_store((bm + 4) * N + bn + nelts, (c41 + bv1).cast[dt]())
+            C.unsafe_store((bm + 5) * N + bn, (c50 + bv0).cast[dt]())
+            C.unsafe_store((bm + 5) * N + bn + nelts, (c51 + bv1).cast[dt]())
+        elif accumulate:
+            C.unsafe_store(
+                (bm + 0) * N + bn,
+                (
+                    C.unsafe_load[width=nelts]((bm + 0) * N + bn).cast[acc_dt]()
+                    + c00
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 0) * N + bn + nelts,
+                (
+                    C.unsafe_load[width=nelts]((bm + 0) * N + bn + nelts).cast[
+                        acc_dt
+                    ]()
+                    + c01
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 1) * N + bn,
+                (
+                    C.unsafe_load[width=nelts]((bm + 1) * N + bn).cast[acc_dt]()
+                    + c10
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 1) * N + bn + nelts,
+                (
+                    C.unsafe_load[width=nelts]((bm + 1) * N + bn + nelts).cast[
+                        acc_dt
+                    ]()
+                    + c11
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 2) * N + bn,
+                (
+                    C.unsafe_load[width=nelts]((bm + 2) * N + bn).cast[acc_dt]()
+                    + c20
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 2) * N + bn + nelts,
+                (
+                    C.unsafe_load[width=nelts]((bm + 2) * N + bn + nelts).cast[
+                        acc_dt
+                    ]()
+                    + c21
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 3) * N + bn,
+                (
+                    C.unsafe_load[width=nelts]((bm + 3) * N + bn).cast[acc_dt]()
+                    + c30
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 3) * N + bn + nelts,
+                (
+                    C.unsafe_load[width=nelts]((bm + 3) * N + bn + nelts).cast[
+                        acc_dt
+                    ]()
+                    + c31
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 4) * N + bn,
+                (
+                    C.unsafe_load[width=nelts]((bm + 4) * N + bn).cast[acc_dt]()
+                    + c40
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 4) * N + bn + nelts,
+                (
+                    C.unsafe_load[width=nelts]((bm + 4) * N + bn + nelts).cast[
+                        acc_dt
+                    ]()
+                    + c41
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 5) * N + bn,
+                (
+                    C.unsafe_load[width=nelts]((bm + 5) * N + bn).cast[acc_dt]()
+                    + c50
+                ).cast[dt](),
+            )
+            C.unsafe_store(
+                (bm + 5) * N + bn + nelts,
+                (
+                    C.unsafe_load[width=nelts]((bm + 5) * N + bn + nelts).cast[
+                        acc_dt
+                    ]()
+                    + c51
+                ).cast[dt](),
+            )
+        else:
+            C.unsafe_store((bm + 0) * N + bn, c00.cast[dt]())
+            C.unsafe_store((bm + 0) * N + bn + nelts, c01.cast[dt]())
+            C.unsafe_store((bm + 1) * N + bn, c10.cast[dt]())
+            C.unsafe_store((bm + 1) * N + bn + nelts, c11.cast[dt]())
+            C.unsafe_store((bm + 2) * N + bn, c20.cast[dt]())
+            C.unsafe_store((bm + 2) * N + bn + nelts, c21.cast[dt]())
+            C.unsafe_store((bm + 3) * N + bn, c30.cast[dt]())
+            C.unsafe_store((bm + 3) * N + bn + nelts, c31.cast[dt]())
+            C.unsafe_store((bm + 4) * N + bn, c40.cast[dt]())
+            C.unsafe_store((bm + 4) * N + bn + nelts, c41.cast[dt]())
+            C.unsafe_store((bm + 5) * N + bn, c50.cast[dt]())
+            C.unsafe_store((bm + 5) * N + bn + nelts, c51.cast[dt]())
+        return
+
+    var c_strip = unsafe_stack_allocation[
+        S_M_CUR * TILE_ELEMS, Scalar[acc_dt]
+    ]()
+    var b_panel = unsafe_stack_allocation[
+        GEMM_BLOCK_K * BLOCK_N, Scalar[acc_dt]
+    ]()
+
+    comptime if K == 0:
+        unsafe_memset_zero(c_strip, S_M_CUR * TILE_ELEMS)
+    else:
+        for bk_idx in range(K_FULL):
+            var bk = bk_idx * GEMM_BLOCK_K
+            _pack_b_panel[N, K, GEMM_BLOCK_K, trans_b, nelts, dt, acc_dt](
+                b_panel, B, bn, bk
+            )
+            if bk_idx == 0:
+                comptime for mi in range(S_M_CUR):
+                    _microkernel_6x2[
+                        M,
+                        K,
+                        GEMM_BLOCK_K,
+                        trans_a,
+                        nelts,
+                        False,
+                        dt,
+                        acc_dt,
+                    ](
+                        c_strip.unsafe_offset(mi * TILE_ELEMS),
+                        A,
+                        b_panel,
+                        bm + mi * GEMM_BLOCK_M,
+                        bk,
+                    )
+            else:
+                comptime for mi in range(S_M_CUR):
+                    _microkernel_6x2[
+                        M,
+                        K,
+                        GEMM_BLOCK_K,
+                        trans_a,
+                        nelts,
+                        True,
+                        dt,
+                        acc_dt,
+                    ](
+                        c_strip.unsafe_offset(mi * TILE_ELEMS),
+                        A,
+                        b_panel,
+                        bm + mi * GEMM_BLOCK_M,
+                        bk,
+                    )
+
+        comptime if K_REM > 0:
+            var bk = K - K_REM
+            _pack_b_panel[N, K, K_REM, trans_b, nelts, dt, acc_dt](
+                b_panel, B, bn, bk
+            )
+            comptime for mi in range(S_M_CUR):
+                _microkernel_6x2[
+                    M,
+                    K,
+                    K_REM,
+                    trans_a,
+                    nelts,
+                    K_FULL > 0,
+                    dt,
+                    acc_dt,
+                ](
+                    c_strip.unsafe_offset(mi * TILE_ELEMS),
+                    A,
+                    b_panel,
+                    bm + mi * GEMM_BLOCK_M,
+                    bk,
+                )
+
+    comptime for mi in range(S_M_CUR):
+        _store_tile_6x2[N, nelts, accumulate, has_bias, dt, acc_dt](
+            C,
+            c_strip.unsafe_offset(mi * TILE_ELEMS),
+            bias,
+            bm + mi * GEMM_BLOCK_M,
+            bn,
+        )
+
+
+@always_inline
+def _gemm_packed_2d[
+    M: Int,
+    N: Int,
+    K: Int,
+    trans_a: Bool,
+    trans_b: Bool,
+    accumulate: Bool,
+    has_bias: Bool,
+    parallel: Bool,
+    dt: DType,
+](
+    C: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bias: ImmPointer[Scalar[dt], _],
+):
+    """Run K-blocked B-packed `6 x (2 * nelts)` GEMM with tail fallback."""
+    comptime nelts = simd_width_of[dt]()
+    comptime BLOCK_N = 2 * nelts
+    comptime BLOCK_M = GEMM_BLOCK_M
+    comptime num_m_tiles = M // BLOCK_M
+    comptime num_n_tiles = N // BLOCK_N
+    comptime N_REM = N % BLOCK_N
+    comptime M_REM = M % BLOCK_M
+    comptime S_M = 1 if num_m_tiles < 12 else (2 if num_m_tiles < 32 else 4)
+    comptime num_full_strips = num_m_tiles // S_M
+    comptime S_M_REM = num_m_tiles % S_M
+    comptime num_strips = num_full_strips + (1 if S_M_REM > 0 else 0)
+
+    comptime if num_m_tiles > 0:
+
+        def run_strip(s_idx: Int) {imm C, imm A, imm B, imm bias}:
+            var bm = s_idx * (S_M * BLOCK_M)
+            if s_idx < num_full_strips:
+                for n_outer in range(num_n_tiles):
+                    _gemm_packed_strip[
+                        M,
+                        N,
+                        K,
+                        S_M,
+                        trans_a,
+                        trans_b,
+                        accumulate,
+                        has_bias,
+                        nelts,
+                        dt,
+                    ](C, A, B, bias, bm, n_outer * BLOCK_N)
+            else:
+                comptime if S_M_REM > 0:
+                    for n_outer in range(num_n_tiles):
+                        _gemm_packed_strip[
+                            M,
+                            N,
+                            K,
+                            S_M_REM,
+                            trans_a,
+                            trans_b,
+                            accumulate,
+                            has_bias,
+                            nelts,
+                            dt,
+                        ](C, A, B, bias, bm, n_outer * BLOCK_N)
+
+            comptime if N_REM > 0:
+                var bn = N - N_REM
+                var n_tiles_m = S_M if s_idx < num_full_strips else S_M_REM
+                for mi in range(n_tiles_m):
+                    var row = bm + mi * BLOCK_M
+                    comptime if has_bias:
+                        calculate_block_bias[
+                            M, N, K, BLOCK_M, N_REM, nelts, dt
+                        ](C, A, B, bias, row, bn)
+                    elif trans_a:
+                        calculate_block_t1[
+                            M, N, K, BLOCK_M, N_REM, nelts, accumulate, dt
+                        ](C, A, B, row, bn)
+                    elif trans_b:
+                        calculate_block_t2[
+                            M, N, K, BLOCK_M, N_REM, nelts, accumulate, dt
+                        ](C, A, B, row, bn)
+                    else:
+                        calculate_block[
+                            M, N, K, BLOCK_M, N_REM, nelts, accumulate, dt
+                        ](C, A, B, row, bn)
+
+        comptime if (
+            parallel and M * N * K >= PARALLEL_GEMM_FLOPS and num_strips >= 2
+        ):
+            parallelize(run_strip, num_strips)
+        else:
+            for s_idx in range(num_strips):
+                run_strip(s_idx)
+
+    comptime if M_REM > 0:
+        var bm = M - M_REM
+        for n_outer in range(num_n_tiles):
+            var bn = n_outer * BLOCK_N
+            comptime if has_bias:
+                calculate_block_bias[M, N, K, M_REM, BLOCK_N, nelts, dt](
+                    C, A, B, bias, bm, bn
+                )
+            elif trans_a:
+                calculate_block_t1[
+                    M, N, K, M_REM, BLOCK_N, nelts, accumulate, dt
+                ](C, A, B, bm, bn)
+            elif trans_b:
+                calculate_block_t2[
+                    M, N, K, M_REM, BLOCK_N, nelts, accumulate, dt
+                ](C, A, B, bm, bn)
+            else:
+                calculate_block[M, N, K, M_REM, BLOCK_N, nelts, accumulate, dt](
+                    C, A, B, bm, bn
+                )
+
+        comptime if N_REM > 0:
+            var bn = N - N_REM
+            comptime if has_bias:
+                calculate_block_bias[M, N, K, M_REM, N_REM, nelts, dt](
+                    C, A, B, bias, bm, bn
+                )
+            elif trans_a:
+                calculate_block_t1[
+                    M, N, K, M_REM, N_REM, nelts, accumulate, dt
+                ](C, A, B, bm, bn)
+            elif trans_b:
+                calculate_block_t2[
+                    M, N, K, M_REM, N_REM, nelts, accumulate, dt
+                ](C, A, B, bm, bn)
+            else:
+                calculate_block[M, N, K, M_REM, N_REM, nelts, accumulate, dt](
+                    C, A, B, bm, bn
+                )
 
 
 @always_inline
@@ -327,61 +1016,9 @@ def dot_2d[
         _cblas_gemm[M, N, K, False, False, accumulate, dt](res, t1, t2)
         return
 
-    comptime nelts = simd_width_of[dt]()
-    comptime BLOCK_N = 8 * 2
-    comptime BLOCK_M = 6
-
-    comptime BLOCK_N_REMAINDER = N % BLOCK_N
-    comptime BLOCK_M_REMAINDER = M % BLOCK_M
-
-    comptime if M // BLOCK_M > 0:
-
-        def bm_par(m_outer: Int) {imm res, imm t1, imm t2}:
-            var bm = m_outer * BLOCK_M
-
-            for n_outer in range(0, N // BLOCK_N):
-                var bn = n_outer * BLOCK_N
-                calculate_block[
-                    M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate, dt
-                ](res, t1, t2, bm, bn)
-
-            comptime if BLOCK_N_REMAINDER > 0:
-                var bn = N - BLOCK_N_REMAINDER
-                calculate_block[
-                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
-                ](res, t1, t2, bm, bn)
-
-        comptime if (
-            parallel
-            and M * N * K >= PARALLEL_GEMM_FLOPS
-            and (M // BLOCK_M) >= 2
-        ):
-            parallelize(bm_par, M // BLOCK_M)
-        else:
-            for m_outer in range(0, M // BLOCK_M):
-                bm_par(m_outer)
-
-    comptime if BLOCK_M_REMAINDER > 0:
-        var bm = M - BLOCK_M_REMAINDER
-
-        for n_outer in range(0, N // BLOCK_N):
-            var bn = n_outer * BLOCK_N
-            calculate_block[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate, dt
-            ](res, t1, t2, bm, bn)
-
-        comptime if BLOCK_N_REMAINDER > 0:
-            var bn = N - BLOCK_N_REMAINDER
-            calculate_block[
-                M,
-                N,
-                K,
-                BLOCK_M_REMAINDER,
-                BLOCK_N_REMAINDER,
-                nelts,
-                accumulate,
-                dt,
-            ](res, t1, t2, bm, bn)
+    _gemm_packed_2d[M, N, K, False, False, accumulate, False, parallel, dt](
+        res, t1, t2, t2
+    )
 
 
 @always_inline
@@ -409,52 +1046,9 @@ def dot_2d_transpose_t2[
         _cblas_gemm[M, N, K, False, True, accumulate, dt](C, A, B)
         return
 
-    comptime nelts = simd_width_of[dt]()
-    comptime BLOCK_N = 8 * 2
-    comptime BLOCK_M = 6
-    comptime BLOCK_N_REMAINDER = N % BLOCK_N
-    comptime BLOCK_M_REMAINDER = M % BLOCK_M
-
-    comptime if M // BLOCK_M > 0:
-
-        def bm_par(m_outer: Int) {imm C, imm A, imm B}:
-            var bm = m_outer * BLOCK_M
-            for n_outer in range(0, N // BLOCK_N):
-                calculate_block_t2[
-                    M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate, dt
-                ](C, A, B, bm, n_outer * BLOCK_N)
-            comptime if BLOCK_N_REMAINDER > 0:
-                calculate_block_t2[
-                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
-                ](C, A, B, bm, N - BLOCK_N_REMAINDER)
-
-        comptime if (
-            parallel
-            and M * N * K >= PARALLEL_GEMM_FLOPS
-            and (M // BLOCK_M) >= 2
-        ):
-            parallelize(bm_par, M // BLOCK_M)
-        else:
-            for m_outer in range(0, M // BLOCK_M):
-                bm_par(m_outer)
-
-    comptime if BLOCK_M_REMAINDER > 0:
-        var bm = M - BLOCK_M_REMAINDER
-        for n_outer in range(0, N // BLOCK_N):
-            calculate_block_t2[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate, dt
-            ](C, A, B, bm, n_outer * BLOCK_N)
-        comptime if BLOCK_N_REMAINDER > 0:
-            calculate_block_t2[
-                M,
-                N,
-                K,
-                BLOCK_M_REMAINDER,
-                BLOCK_N_REMAINDER,
-                nelts,
-                accumulate,
-                dt,
-            ](C, A, B, bm, N - BLOCK_N_REMAINDER)
+    _gemm_packed_2d[M, N, K, False, True, accumulate, False, parallel, dt](
+        C, A, B, B
+    )
 
 
 @always_inline
@@ -482,52 +1076,9 @@ def dot_2d_transpose_t1[
         _cblas_gemm[M, N, K, True, False, accumulate, dt](C, A, B)
         return
 
-    comptime nelts = simd_width_of[dt]()
-    comptime BLOCK_N = 8 * 2
-    comptime BLOCK_M = 6
-    comptime BLOCK_N_REMAINDER = N % BLOCK_N
-    comptime BLOCK_M_REMAINDER = M % BLOCK_M
-
-    comptime if M // BLOCK_M > 0:
-
-        def bm_par(m_outer: Int) {imm C, imm A, imm B}:
-            var bm = m_outer * BLOCK_M
-            for n_outer in range(0, N // BLOCK_N):
-                calculate_block_t1[
-                    M, N, K, BLOCK_M, BLOCK_N, nelts, accumulate, dt
-                ](C, A, B, bm, n_outer * BLOCK_N)
-            comptime if BLOCK_N_REMAINDER > 0:
-                calculate_block_t1[
-                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, accumulate, dt
-                ](C, A, B, bm, N - BLOCK_N_REMAINDER)
-
-        comptime if (
-            parallel
-            and M * N * K >= PARALLEL_GEMM_FLOPS
-            and (M // BLOCK_M) >= 2
-        ):
-            parallelize(bm_par, M // BLOCK_M)
-        else:
-            for m_outer in range(0, M // BLOCK_M):
-                bm_par(m_outer)
-
-    comptime if BLOCK_M_REMAINDER > 0:
-        var bm = M - BLOCK_M_REMAINDER
-        for n_outer in range(0, N // BLOCK_N):
-            calculate_block_t1[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, accumulate, dt
-            ](C, A, B, bm, n_outer * BLOCK_N)
-        comptime if BLOCK_N_REMAINDER > 0:
-            calculate_block_t1[
-                M,
-                N,
-                K,
-                BLOCK_M_REMAINDER,
-                BLOCK_N_REMAINDER,
-                nelts,
-                accumulate,
-                dt,
-            ](C, A, B, bm, N - BLOCK_N_REMAINDER)
+    _gemm_packed_2d[M, N, K, True, False, accumulate, False, parallel, dt](
+        C, A, B, B
+    )
 
 
 @always_inline
@@ -896,54 +1447,9 @@ def dot_2d_bias[
     bias: ImmPointer[Scalar[dt], _],
 ):
     """Compute `res = t1 @ t2 + bias` for 2D inputs and 1D bias."""
-    comptime nelts = simd_width_of[dt]()
-    comptime BLOCK_N = 8 * 2
-    comptime BLOCK_M = 6
-
-    comptime BLOCK_N_REMAINDER = N % BLOCK_N
-    comptime BLOCK_M_REMAINDER = M % BLOCK_M
-
-    comptime if M // BLOCK_M > 0:
-
-        def bm_par(m_outer: Int) {imm res, imm t1, imm t2, imm bias}:
-            var bm = m_outer * BLOCK_M
-
-            for n_outer in range(0, N // BLOCK_N):
-                var bn = n_outer * BLOCK_N
-                calculate_block_bias[M, N, K, BLOCK_M, BLOCK_N, nelts, dt](
-                    res, t1, t2, bias, bm, bn
-                )
-
-            comptime if BLOCK_N_REMAINDER > 0:
-                var bn = N - BLOCK_N_REMAINDER
-                calculate_block_bias[
-                    M, N, K, BLOCK_M, BLOCK_N_REMAINDER, nelts, dt
-                ](res, t1, t2, bias, bm, bn)
-
-        comptime if (
-            parallel
-            and M * N * K >= PARALLEL_GEMM_FLOPS
-            and (M // BLOCK_M) >= 2
-        ):
-            parallelize(bm_par, M // BLOCK_M)
-        else:
-            for m_outer in range(0, M // BLOCK_M):
-                bm_par(m_outer)
-
-    comptime if BLOCK_M_REMAINDER > 0:
-        var bm = M - BLOCK_M_REMAINDER
-
-        for n_outer in range(0, N // BLOCK_N):
-            var bn = n_outer * BLOCK_N
-            calculate_block_bias[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N, nelts, dt
-            ](res, t1, t2, bias, bm, bn)
-
-        comptime if BLOCK_N_REMAINDER > 0:
-            var bn = N - BLOCK_N_REMAINDER
-            calculate_block_bias[
-                M, N, K, BLOCK_M_REMAINDER, BLOCK_N_REMAINDER, nelts, dt
-            ](res, t1, t2, bias, bm, bn)
+    _gemm_packed_2d[M, N, K, False, False, False, True, parallel, dt](
+        res, t1, t2, bias
+    )
 
 
 @always_inline
