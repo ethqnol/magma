@@ -18,13 +18,22 @@ from .layers.norm import LayerNorm, RMSNorm
 from .layers.pool import MaxPool2d
 from .layers.swiglu import SwiGLU
 
-from .loss import MSELoss, CrossEntropyLoss
+from .loss import (
+    BCEWithLogitsLoss,
+    CrossEntropyLoss,
+    HuberLoss,
+    L1Loss,
+    MSELoss,
+)
 from .optim import Adam, AdamW, Optimizer, SGD, clip_grad_norm
 from .schedulers import CosineAnnealingLR, LRScheduler, LinearLR, WarmupCosineLR
 from .activations import (
+    ELU,
     GELU,
+    Hardswish,
     LeakyReLU,
     LogSoftmax,
+    Mish,
     ReLU,
     Sigmoid,
     SiLU,

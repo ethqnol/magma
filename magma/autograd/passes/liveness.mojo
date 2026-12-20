@@ -69,6 +69,9 @@ def _mark_backward_saved(
             or op == OP.CLIP
             or op == OP.SILU
             or op == OP.GELU
+            or op == OP.ELU
+            or op == OP.MISH
+            or op == OP.HARDSWISH
             or op == OP.MAXPOOL2D
         ):
             if len(node.inputs) >= 1 and _requires_grad(node.inputs[0]):
@@ -119,7 +122,12 @@ def _mark_backward_saved(
                     _pin_symbol(node.inputs[1], pinned, n_syms)
             continue
 
-        if op == OP.POW:
+        if (
+            op == OP.POW
+            or op == OP.L1_LOSS
+            or op == OP.HUBER_LOSS
+            or op == OP.BCE_WITH_LOGITS
+        ):
             if len(node.inputs) >= 2 and (
                 _requires_grad(node.inputs[0]) or _requires_grad(node.inputs[1])
             ):

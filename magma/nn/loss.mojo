@@ -47,3 +47,56 @@ struct CrossEntropyLoss(Copyable, Movable):
     def __call__(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
         """Invoke `self.forward(g, y_pred, y_true)`."""
         return self.forward(g, y_pred, y_true)
+
+
+struct L1Loss(Copyable, Movable):
+    """Mean Absolute Error (L1) loss module."""
+
+    def __init__(out self):
+        pass
+
+    def forward(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Compute mean L1 loss between `y_pred` and `y_true`."""
+        return F.l1_loss(g, y_pred, y_true)
+
+    def __call__(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Invoke `self.forward(g, y_pred, y_true)`."""
+        return self.forward(g, y_pred, y_true)
+
+
+struct HuberLoss(Copyable, Movable):
+    """Mean Huber loss module with quadratic-to-linear threshold `delta`."""
+
+    var delta: Float64
+    """Threshold switching from quadratic to linear penalty."""
+
+    def __init__(out self, delta: Float64 = 1.0):
+        """Construct a HuberLoss module.
+
+        Args:
+            delta: Threshold switching from quadratic to linear penalty.
+        """
+        self.delta = delta
+
+    def forward(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Compute mean Huber loss between `y_pred` and `y_true`."""
+        return F.huber_loss(g, y_pred, y_true, delta=self.delta)
+
+    def __call__(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Invoke `self.forward(g, y_pred, y_true)`."""
+        return self.forward(g, y_pred, y_true)
+
+
+struct BCEWithLogitsLoss(Copyable, Movable):
+    """Numerically stable mean binary cross-entropy loss with logits."""
+
+    def __init__(out self):
+        pass
+
+    def forward(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Compute mean binary cross-entropy loss from unnormalized logits."""
+        return F.binary_cross_entropy_with_logits(g, y_pred, y_true)
+
+    def __call__(self, mut g: Graph, y_pred: Symbol, y_true: Symbol) -> Symbol:
+        """Invoke `self.forward(g, y_pred, y_true)`."""
+        return self.forward(g, y_pred, y_true)
