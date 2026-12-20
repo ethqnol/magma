@@ -13,7 +13,7 @@ title: Introduction
 - **Static Compile-Time Graphs**: Define models with `Graph` and unroll forward/backward execution at compile time in `Model[graph]`.
 - **Compile-Time Graph Optimizations (`g.compile()`)**: Dead-node elimination (DNE), operator fusion (`DOT_ADD`, `FUSED_SOFTMAX`, `ADD_RMSNORM`, `ADD_LAYERNORM`), and static activation buffer reuse.
 - **Zero-Allocation In-Place Autograd**: Gradients accumulate directly into pre-allocated `Collection` buffers with $O(1)$ symbol lookup.
-- **Modern Neural Network Blocks**: `Module` trait + `magma.nn.functional` (`F`), `Linear`, `Conv2d`, `MaxPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `GELU`, `SiLU`, `SwiGLU`, `Dropout`, `RoPE`, causal GQA `MultiHeadAttention`, `MSELoss`, and 2D/3D integer-target `CrossEntropyLoss`.
+- **Modern Neural Network Blocks**: `Module` trait + `magma.nn.functional` (`F`), `Linear`, `Conv2d`, `ConvTranspose2d`, `MaxPool2d`, `AvgPool2d`, `Embedding`, `LayerNorm`, `RMSNorm`, `GroupNorm`, `BatchNorm2d`, `GELU`, `SiLU`, `ELU`, `Mish`, `Hardswish`, `SwiGLU`, `Dropout`, `RoPE`, causal GQA `MultiHeadAttention`, `MSELoss`, `L1Loss`, `HuberLoss`, `BCEWithLogitsLoss`, and 2D/3D integer-target `CrossEntropyLoss`.
 - **Optimizers & Schedulers**: `Adam`, `AdamW` (decoupled weight decay honoring `Symbol.weight_decay`), `SGD` (momentum, dampening, Nesterov), `clip_grad_norm`, `LinearLR`, `CosineAnnealingLR`, and `WarmupCosineLR`.
 - **Native `safetensors` & Pretrained GPT-2**: Pure-Mojo `.safetensors` checkpoint serialization/loading and pretrained HuggingFace GPT-2 inference.
 - **Benchmarks & Opt-In CBLAS**: Reproducible Mojo vs. PyTorch CPU microbenchmarks (`pixi run bench`, `pixi run bench-blas`) with an optional compile-time `-D MAGMA_BLAS=1` CBLAS backend (pure Mojo by default).
