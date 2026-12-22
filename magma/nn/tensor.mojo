@@ -192,6 +192,11 @@ struct TensorView[mut: Bool, //, dtype: DType, origin: Origin[mut=mut]](
         return self._shape[index]
 
     @inline(.nodebug)
+    def as_span(self) -> Span[Scalar[Self.dtype], Self.origin]:
+        """Return a zero-copy Span over this view's contiguous elements."""
+        return Span(unsafe_ptr=self._ptr, length=self.num_elements())
+
+    @inline(.nodebug)
     def copy_bytes_to(self, dst: MutPointer[UInt8, _]):
         unsafe_memcpy(
             dest=dst,
@@ -335,6 +340,112 @@ struct Tensor[dtype: DType](Copyable, Movable, TensorInput, Writable):
         return MutTensorView[Self.dtype, origin_of(self._data)](
             self._data.unsafe_ptr(), self._shape
         )
+
+    @inline(.nodebug)
+    def as_span(self) -> Span[Scalar[Self.dtype], origin_of(self._data)]:
+        """Return a zero-copy read-only Span over contiguous elements."""
+        return Span(
+            unsafe_ptr=self._data.unsafe_ptr().as_imm(),
+            length=self.num_elements(),
+        )
+
+    @inline(.nodebug)
+    def as_mut_span(
+        mut self,
+    ) -> Span[Scalar[Self.dtype], origin_of(self._data)]:
+        """Return a zero-copy mutable Span over contiguous elements."""
+        return Span(
+            unsafe_ptr=self._data.unsafe_ptr(),
+            length=self.num_elements(),
+        )
+
+    @staticmethod
+    def from_span(src: Span[Scalar[Self.dtype], _]) -> Tensor[Self.dtype]:
+        """Create a 1D tensor by copying from a contiguous Span."""
+        var n = len(src)
+        var res = Tensor[Self.dtype](n)
+        if n > 0:
+            unsafe_memcpy(
+                dest=res.data(),
+                src=src.unsafe_ptr().as_imm(),
+                count=n,
+            )
+        return res^
+
+    @staticmethod
+    def from_span(
+        src: Span[Scalar[Self.dtype], _], shape: TensorShape
+    ) raises -> Tensor[Self.dtype]:
+        """Create a shaped tensor by copying from a contiguous Span."""
+        var n = len(src)
+        if shape.num_elements() != n:
+            raise Error(
+                "Tensor.from_span shape element count does not match Span"
+                " length"
+            )
+        var res = Tensor[Self.dtype](shape)
+        if n > 0:
+            unsafe_memcpy(
+                dest=res.data(),
+                src=src.unsafe_ptr().as_imm(),
+                count=n,
+            )
+        return res^
+
+    @staticmethod
+    def from_columns[
+        origin: Origin
+    ](columns: List[Span[Scalar[Self.dtype], origin]]) raises -> Tensor[
+        Self.dtype
+    ]:
+        """Pack equal-length column Spans into a row-major `(N, F)` tensor."""
+        var n_cols = len(columns)
+        if n_cols == 0:
+            raise Error("Tensor.from_columns requires at least one column")
+        var n_rows = len(columns[0])
+        for c in range(1, n_cols):
+            if len(columns[c]) != n_rows:
+                raise Error(
+                    "Tensor.from_columns requires all columns to have equal"
+                    " length"
+                )
+        var res = Tensor[Self.dtype](n_rows, n_cols)
+        if n_rows == 0:
+            return res^
+        var dst_ptr = res.data()
+        if n_cols == 1:
+            unsafe_memcpy(
+                dest=dst_ptr,
+                src=columns[0].unsafe_ptr().as_imm(),
+                count=n_rows,
+            )
+            return res^
+
+        comptime TILE_N = 64
+        for r0 in range(0, n_rows, TILE_N):
+            var r1 = min(r0 + TILE_N, n_rows)
+            for c in range(n_cols):
+                var col_ptr = columns[c].unsafe_ptr().as_imm()
+                for r in range(r0, r1):
+                    dst_ptr.unsafe_store(
+                        r * n_cols + c, col_ptr[unsafe_offset=r]
+                    )
+        return res^
+
+    def column(self, col: Int) raises -> Tensor[Self.dtype]:
+        """Extract column `col` of a 2D tensor as a contiguous 1D tensor."""
+        if self.rank() != 2:
+            raise Error("Tensor.column requires a 2D tensor")
+        var n_rows = self.dim(0)
+        var n_cols = self.dim(1)
+        if col < 0 or col >= n_cols:
+            raise Error("Tensor.column index out of bounds")
+        var res = Tensor[Self.dtype](n_rows)
+        var src_ptr = self._data.unsafe_ptr().as_imm()
+        var dst_ptr = res.data()
+        for r in range(n_rows):
+            dst_ptr.unsafe_store(r, src_ptr[unsafe_offset=r * n_cols + col])
+        return res^
 
     def cast[target_dt: DType](self) -> Tensor[target_dt]:
         """Return a copy of this tensor cast elementwise to `target_dt`."""
