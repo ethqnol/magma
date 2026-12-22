@@ -1,5 +1,6 @@
 from std.memory import bitcast
 
+from .dataloader import Batch, DataLoader
 from .safetensors import SafeTensorMeta, SafeTensorsFile, SafeTensorsWriter
 
 
