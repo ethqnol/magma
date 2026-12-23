@@ -39,7 +39,7 @@ struct TensorSlot(Copyable, Movable):
         self.nbytes = nb
         var alloc_bytes = max(64, nb)
         self._alloc = alloc(
-            Layout[UInt8, alignment=SLOT_ALIGN](count=alloc_bytes)
+            Layout[UInt8, alignment=SLOT_ALIGN](length=alloc_bytes)
         )
         unsafe_memset_zero(self._alloc.unsafe_ptr(), alloc_bytes)
 
@@ -50,7 +50,7 @@ struct TensorSlot(Copyable, Movable):
         self.nbytes = copy.nbytes
         var alloc_bytes = max(64, copy.nbytes)
         self._alloc = alloc(
-            Layout[UInt8, alignment=SLOT_ALIGN](count=alloc_bytes)
+            Layout[UInt8, alignment=SLOT_ALIGN](length=alloc_bytes)
         )
         if copy.nbytes > 0:
             unsafe_memcpy(

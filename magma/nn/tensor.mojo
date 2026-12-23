@@ -281,7 +281,9 @@ struct Tensor[dtype: DType](Copyable, Movable, TensorInput, Writable):
 
     @inline(.nodebug)
     def data(ref self) -> Pointer[Scalar[Self.dtype], origin_of(self._data)]:
-        return self._data.unsafe_ptr()
+        return self._data.unsafe_ptr().unsafe_origin_cast[
+            origin_of(self._data)
+        ]()
 
     @inline(.nodebug)
     def shape(self) -> TensorShape:
@@ -333,20 +335,26 @@ struct Tensor[dtype: DType](Copyable, Movable, TensorInput, Writable):
     @inline(.nodebug)
     def view(self) -> ImmTensorView[Self.dtype, origin_of(self._data)]:
         return ImmTensorView[Self.dtype, origin_of(self._data)](
-            self._data.unsafe_ptr().as_imm(), self._shape
+            self._data.unsafe_ptr()
+            .as_imm()
+            .unsafe_origin_cast[origin_of(self._data)](),
+            self._shape,
         )
 
     @inline(.nodebug)
     def mut_view(mut self) -> MutTensorView[Self.dtype, origin_of(self._data)]:
         return MutTensorView[Self.dtype, origin_of(self._data)](
-            self._data.unsafe_ptr(), self._shape
+            self._data.unsafe_ptr().unsafe_origin_cast[origin_of(self._data)](),
+            self._shape,
         )
 
     @inline(.nodebug)
     def as_span(self) -> Span[Scalar[Self.dtype], origin_of(self._data)]:
         """Return a zero-copy read-only Span over contiguous elements."""
         return Span(
-            unsafe_ptr=self._data.unsafe_ptr().as_imm(),
+            unsafe_ptr=self._data.unsafe_ptr()
+            .as_imm()
+            .unsafe_origin_cast[origin_of(self._data)](),
             length=self.num_elements(),
         )
 
@@ -356,7 +364,9 @@ struct Tensor[dtype: DType](Copyable, Movable, TensorInput, Writable):
     ) -> Span[Scalar[Self.dtype], origin_of(self._data)]:
         """Return a zero-copy mutable Span over contiguous elements."""
         return Span(
-            unsafe_ptr=self._data.unsafe_ptr(),
+            unsafe_ptr=self._data.unsafe_ptr().unsafe_origin_cast[
+                origin_of(self._data)
+            ](),
             length=self.num_elements(),
         )
 
