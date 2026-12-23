@@ -149,7 +149,12 @@ def test_from_columns_and_column_roundtrip_multi_dtype() raises:
     assert_true(empty_err)
 
     var bad_cols = List[Span[Float32, origin_of(a)]]()
-    bad_cols.append(Span(unsafe_ptr=a.unsafe_ptr(), length=len(a)))
+    bad_cols.append(
+        Span(
+            unsafe_ptr=a.unsafe_ptr().unsafe_origin_cast[origin_of(a)](),
+            length=len(a),
+        )
+    )
     bad_cols.append(
         Span(
             unsafe_ptr=b.unsafe_ptr().unsafe_origin_cast[origin_of(a)](),
@@ -165,8 +170,22 @@ def test_from_columns_and_column_roundtrip_multi_dtype() raises:
 
     var empty_a = List[Float32]()
     var empty_c = List[Span[Float32, origin_of(empty_a)]]()
-    empty_c.append(Span(unsafe_ptr=empty_a.unsafe_ptr(), length=0))
-    empty_c.append(Span(unsafe_ptr=empty_a.unsafe_ptr(), length=0))
+    empty_c.append(
+        Span(
+            unsafe_ptr=empty_a.unsafe_ptr().unsafe_origin_cast[
+                origin_of(empty_a)
+            ](),
+            length=0,
+        )
+    )
+    empty_c.append(
+        Span(
+            unsafe_ptr=empty_a.unsafe_ptr().unsafe_origin_cast[
+                origin_of(empty_a)
+            ](),
+            length=0,
+        )
+    )
     var t_empty = Tensor[DType.float32].from_columns(empty_c)
     assert_equal(t_empty.dim(0), 0)
     assert_equal(t_empty.dim(1), 2)

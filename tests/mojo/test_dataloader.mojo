@@ -78,7 +78,12 @@ def test_dataloader_heterogeneous_dtypes_and_model_training() raises:
             tgt_buf.append(1)
 
     var cols = List[Span[Float32, origin_of(c0)]]()
-    cols.append(Span(unsafe_ptr=c0.unsafe_ptr(), length=N))
+    cols.append(
+        Span(
+            unsafe_ptr=c0.unsafe_ptr().unsafe_origin_cast[origin_of(c0)](),
+            length=N,
+        )
+    )
     cols.append(
         Span(
             unsafe_ptr=c1.unsafe_ptr().unsafe_origin_cast[origin_of(c0)](),

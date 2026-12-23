@@ -422,7 +422,7 @@ struct GPT2Tokenizer(Copyable, Movable):
             word.append(self.byte_encoder[Int(raw[i])])
 
         while len(word) > 1:
-            var best_rank = Int.MAX
+            var best_rank = Int.max
             var best_first = String("")
             var best_second = String("")
             for i in range(len(word) - 1):
@@ -434,7 +434,7 @@ struct GPT2Tokenizer(Copyable, Movable):
                         best_rank = r
                         best_first = word[i]
                         best_second = word[i + 1]
-            if best_rank == Int.MAX:
+            if best_rank == Int.max:
                 break
 
             var next_word = List[String](capacity=len(word))

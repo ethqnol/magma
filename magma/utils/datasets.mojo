@@ -94,7 +94,7 @@ def read_file(file_path: String) raises -> String:
 
 
 def find_first(s: String, delimiter: String) -> Int:
-    return s.find(delimiter)
+    return s.find(delimiter).or_else(-1)
 
 
 def cast_string[dtype: DType](s: String) raises -> Scalar[dtype]:

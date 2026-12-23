@@ -338,8 +338,8 @@ struct _JsonParser[origin: ImmOrigin]:
                     raise Error("Invalid integer format in safetensors header")
             return 0
         var val = 0
-        var max_div10 = Int.MAX // 10
-        var max_mod10 = Int.MAX % 10
+        var max_div10 = Int.max // 10
+        var max_mod10 = Int.max % 10
         while self.pos < self.length:
             var b = self.data[unsafe_offset=self.pos]
             if b >= UInt8(ord("0")) and b <= UInt8(ord("9")):
@@ -693,7 +693,7 @@ struct SafeTensorsFile(Copyable, Movable):
                 if dim == 0:
                     nelems = 0
                     break
-                if nelems > Int.MAX // dim:
+                if nelems > Int.max // dim:
                     raise Error(
                         "Shape element product overflows Int for tensor '"
                         + name
@@ -701,7 +701,7 @@ struct SafeTensorsFile(Copyable, Movable):
                     )
                 nelems *= dim
             var elem_bytes = dtype_byte_width(m.dtype)
-            if nelems > Int.MAX // elem_bytes:
+            if nelems > Int.max // elem_bytes:
                 raise Error("Byte size overflows Int for tensor '" + name + "'")
             var expected_bytes = nelems * elem_bytes
             if m.nbytes() != expected_bytes:
@@ -761,8 +761,17 @@ struct SafeTensorsFile(Copyable, Movable):
             raise Error("Tensor not found in safetensors file: " + name)
         ref m = opt.value()
         if m.nbytes() == 0:
-            return self._data.unsafe_ptr().as_imm()
-        return self._data.unsafe_ptr().unsafe_offset(m.data_start).as_imm()
+            return (
+                self._data.unsafe_ptr()
+                .as_imm()
+                .unsafe_origin_cast[origin_of(self._data)]()
+            )
+        return (
+            self._data.unsafe_ptr()
+            .unsafe_offset(m.data_start)
+            .as_imm()
+            .unsafe_origin_cast[origin_of(self._data)]()
+        )
 
     def get_tensor[dt: DType](self, name: String) raises -> Tensor[dt]:
         """Materialize tensor `name` as an owned `Tensor[dt]`."""
