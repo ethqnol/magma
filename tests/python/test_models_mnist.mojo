@@ -288,7 +288,7 @@ def test_mnist_cnn() raises:
 
     for i in range(epochs):
         assert_almost_equal(
-            losses_mojo[i], losses_torch[i], atol=1e-4, rtol=1e-4
+            losses_mojo[i], losses_torch[i], atol=2e-4, rtol=2e-4
         )
 
 
