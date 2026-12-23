@@ -246,6 +246,62 @@ struct Graph(Copyable, Movable):
             attributes=attributes,
         )
 
+    def add(mut self, a: Symbol, b: Symbol) -> Symbol:
+        """Append elementwise addition `a + b`."""
+        return self.op(OP.ADD, a, b)
+
+    def add(mut self, a: Symbol, b: Float64) -> Symbol:
+        """Append elementwise addition `a + b` with scalar `b`."""
+        return self.op(OP.ADD, a, b)
+
+    def add(mut self, a: Float64, b: Symbol) -> Symbol:
+        """Append elementwise addition `a + b` with scalar `a`."""
+        return self.op(OP.ADD, a, b)
+
+    def sub(mut self, a: Symbol, b: Symbol) -> Symbol:
+        """Append elementwise subtraction `a - b`."""
+        return self.op(OP.SUB, a, b)
+
+    def sub(mut self, a: Symbol, b: Float64) -> Symbol:
+        """Append elementwise subtraction `a - b` with scalar `b`."""
+        return self.op(OP.SUB, a, b)
+
+    def sub(mut self, a: Float64, b: Symbol) -> Symbol:
+        """Append elementwise subtraction `a - b` with scalar `a`."""
+        return self.op(OP.SUB, a, b)
+
+    def mul(mut self, a: Symbol, b: Symbol) -> Symbol:
+        """Append elementwise multiplication `a * b`."""
+        return self.op(OP.MUL, a, b)
+
+    def mul(mut self, a: Symbol, b: Float64) -> Symbol:
+        """Append elementwise multiplication `a * b` with scalar `b`."""
+        return self.op(OP.MUL, a, b)
+
+    def mul(mut self, a: Float64, b: Symbol) -> Symbol:
+        """Append elementwise multiplication `a * b` with scalar `a`."""
+        return self.op(OP.MUL, a, b)
+
+    def div(mut self, a: Symbol, b: Symbol) -> Symbol:
+        """Append elementwise division `a / b`."""
+        return self.op(OP.DIV, a, b)
+
+    def div(mut self, a: Symbol, b: Float64) -> Symbol:
+        """Append elementwise division `a / b` with scalar `b`."""
+        return self.op(OP.DIV, a, b)
+
+    def div(mut self, a: Float64, b: Symbol) -> Symbol:
+        """Append elementwise division `a / b` with scalar `a`."""
+        return self.op(OP.DIV, a, b)
+
+    def neg(mut self, x: Symbol) -> Symbol:
+        """Append elementwise negation `-x`."""
+        return self.op(OP.MUL, x, -1.0)
+
+    def abs(mut self, x: Symbol) -> Symbol:
+        """Append elementwise absolute value `|x|`."""
+        return self.op(OP.ABS, x)
+
     def create_symbols(
         mut self,
         shapes: List[TensorShape],

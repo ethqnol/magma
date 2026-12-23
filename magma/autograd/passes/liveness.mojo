@@ -74,6 +74,7 @@ def _mark_backward_saved(
 
         if (
             op == OP.EXP
+            or op == OP.ABS
             or op == OP.LOG
             or op == OP.MAX
             or op == OP.SIGMOID

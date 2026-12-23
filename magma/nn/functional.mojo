@@ -17,6 +17,19 @@ def relu(mut g: Graph, input: Symbol) -> Symbol:
     return g.op(OP.RELU, input)
 
 
+def abs(mut g: Graph, input: Symbol) -> Symbol:
+    """Elementwise absolute value: $|x|$.
+
+    Args:
+        g: Computation graph to append the operation to.
+        input: Input tensor symbol.
+
+    Returns:
+        Output symbol with the same shape and dtype as `input`.
+    """
+    return g.op(OP.ABS, input)
+
+
 def leaky_relu(
     mut g: Graph, input: Symbol, negative_slope: Float64 = 0.01
 ) -> Symbol:

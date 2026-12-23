@@ -1,7 +1,6 @@
 from std.algorithm.functional import vectorize
 from std.memory import bitcast
 from std.random import rand, randn
-from std.utils.static_tuple import StaticTuple
 
 from magma import MutTensorView, nelts_of
 
@@ -35,41 +34,39 @@ def rand_normal[
     randn[dt](res.data(), res.num_elements(), mean, std**2)
 
 
-struct MersenneTwister(TrivialRegisterPassable):
+struct MersenneTwister(Copyable, Movable):
     """Pseudo-random generator Mersenne Twister (MT19937-32bit)."""
 
     comptime N: Int = 624
     comptime M: Int = 397
-    comptime MATRIX_A: Int32 = bitcast[DType.int32](UInt32(0x9908B0DF))
-    comptime UPPER_MASK: Int32 = bitcast[DType.int32](UInt32(0x80000000))
-    comptime LOWER_MASK: Int32 = 0x7FFFFFFF
-    comptime TEMPERING_MASK_B: Int32 = bitcast[DType.int32](UInt32(0x9D2C5680))
-    comptime TEMPERING_MASK_C: Int32 = bitcast[DType.int32](UInt32(0xEFC60000))
+    comptime MATRIX_A: UInt32 = 0x9908B0DF
+    comptime UPPER_MASK: UInt32 = 0x80000000
+    comptime LOWER_MASK: UInt32 = 0x7FFFFFFF
+    comptime TEMPERING_MASK_B: UInt32 = 0x9D2C5680
+    comptime TEMPERING_MASK_C: UInt32 = 0xEFC60000
 
-    var state: StaticTuple[Int32, Self.N]
+    var state: List[UInt32]
     var index: Int
 
     def __init__(out self, seed: Int):
-        comptime W: Int32 = 32
-        comptime F: Int32 = 1812433253
-        comptime D: Int32 = bitcast[DType.int32](UInt32(0xFFFFFFFF))
+        comptime F: UInt32 = 1812433253
 
         self.index = Self.N
-        self.state = StaticTuple[Int32, Self.N](0)
-        self.state[0] = Int32(seed) & D
+        self.state = List[UInt32](length=Self.N, fill=0)
+        self.state[0] = UInt32(seed)
 
         for i in range(1, Self.N):
             var prev = self.state[i - 1]
-            self.state[i] = (F * (prev ^ (prev >> (W - 2))) + Int32(i)) & D
+            self.state[i] = F * (prev ^ (prev >> 30)) + UInt32(i)
 
     def next(mut self) -> Int32:
         if self.index >= Self.N:
             for i in range(Self.N):
-                var x = (self.state[i] & Self.UPPER_MASK) + (
+                var x = (self.state[i] & Self.UPPER_MASK) | (
                     self.state[(i + 1) % Self.N] & Self.LOWER_MASK
                 )
                 var xA = x >> 1
-                if x % 2 != 0:
+                if (x & 1) != 0:
                     xA ^= Self.MATRIX_A
                 self.state[i] = self.state[(i + Self.M) % Self.N] ^ xA
             self.index = 0
@@ -81,7 +78,7 @@ struct MersenneTwister(TrivialRegisterPassable):
         y ^= y >> 18
         self.index += 1
 
-        return y
+        return bitcast[DType.int32](y)
 
     def next_ui8(mut self) -> UInt8:
-        return UInt8(self.next() & 0xFF)
+        return UInt8(bitcast[DType.uint32](self.next()) & 0xFF)

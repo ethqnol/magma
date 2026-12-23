@@ -1,5 +1,6 @@
 from std.algorithm.functional import vectorize
 from std.memory import unsafe_memcpy, unsafe_memset_zero
+from std.os import abort
 from std.sys import size_of
 from std.sys.info import simd_width_of
 from std.testing import assert_true
@@ -459,6 +460,303 @@ struct Tensor[dtype: DType](Copyable, Movable, TensorInput, Writable):
             )
 
         vectorize[simd_width_of[Self.dtype]()](self.num_elements(), vec_cast)
+        return res^
+
+    def __neg__(
+        self,
+    ) -> Self where Self.dtype.is_signed() or Self.dtype.is_floating_point():
+        """Return elementwise negated tensor."""
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var src_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_neg[w: Int](i: Int) {imm src_ptr, imm dst_ptr}:
+            dst_ptr.unsafe_store(i, -src_ptr.unsafe_load[width=w](i))
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_neg)
+        return res^
+
+    def __add__(self, other: Self) -> Self where Self.dtype.is_numeric():
+        """Return elementwise sum of two same-shape tensors."""
+        if self._shape != other._shape:
+            abort("Tensor.__add__ shape mismatch")
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr, imm dst_ptr}:
+            dst_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) + b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __sub__(self, other: Self) -> Self where Self.dtype.is_numeric():
+        """Return elementwise difference of two same-shape tensors."""
+        if self._shape != other._shape:
+            abort("Tensor.__sub__ shape mismatch")
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr, imm dst_ptr}:
+            dst_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) - b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __mul__(self, other: Self) -> Self where Self.dtype.is_numeric():
+        """Return elementwise product of two same-shape tensors."""
+        if self._shape != other._shape:
+            abort("Tensor.__mul__ shape mismatch")
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr, imm dst_ptr}:
+            dst_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) * b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __truediv__(self, other: Self) -> Self where Self.dtype.is_numeric():
+        """Return elementwise quotient of two same-shape tensors."""
+        if self._shape != other._shape:
+            abort("Tensor.__truediv__ shape mismatch")
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr, imm dst_ptr}:
+            dst_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) / b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __iadd__(mut self, other: Self) where Self.dtype.is_numeric():
+        """Add another same-shape tensor elementwise in-place."""
+        if self._shape != other._shape:
+            abort("Tensor.__iadd__ shape mismatch")
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr}:
+            a_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) + b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __isub__(mut self, other: Self) where Self.dtype.is_numeric():
+        """Subtract another same-shape tensor elementwise in-place."""
+        if self._shape != other._shape:
+            abort("Tensor.__isub__ shape mismatch")
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr}:
+            a_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) - b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __imul__(mut self, other: Self) where Self.dtype.is_numeric():
+        """Multiply by another same-shape tensor elementwise in-place."""
+        if self._shape != other._shape:
+            abort("Tensor.__imul__ shape mismatch")
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr}:
+            a_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) * b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __itruediv__(mut self, other: Self) where Self.dtype.is_numeric():
+        """Divide by another same-shape tensor elementwise in-place."""
+        if self._shape != other._shape:
+            abort("Tensor.__itruediv__ shape mismatch")
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var b_ptr = other._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm b_ptr}:
+            a_ptr.unsafe_store(
+                i, a_ptr.unsafe_load[width=w](i) / b_ptr.unsafe_load[width=w](i)
+            )
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __add__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return tensor with scalar added to every element."""
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm dst_ptr, imm other}:
+            dst_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) + other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __sub__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return tensor with scalar subtracted from every element."""
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm dst_ptr, imm other}:
+            dst_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) - other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __mul__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return tensor scaled elementwise by a scalar."""
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm dst_ptr, imm other}:
+            dst_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) * other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __truediv__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return tensor divided elementwise by a scalar."""
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm dst_ptr, imm other}:
+            dst_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) / other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __iadd__(
+        mut self, other: Scalar[Self.dtype]
+    ) where Self.dtype.is_numeric():
+        """Add scalar to every element in-place."""
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm other}:
+            a_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) + other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __isub__(
+        mut self, other: Scalar[Self.dtype]
+    ) where Self.dtype.is_numeric():
+        """Subtract scalar from every element in-place."""
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm other}:
+            a_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) - other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __imul__(
+        mut self, other: Scalar[Self.dtype]
+    ) where Self.dtype.is_numeric():
+        """Multiply every element by scalar in-place."""
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm other}:
+            a_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) * other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __itruediv__(
+        mut self, other: Scalar[Self.dtype]
+    ) where Self.dtype.is_numeric():
+        """Divide every element by scalar in-place."""
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm other}:
+            a_ptr.unsafe_store(i, a_ptr.unsafe_load[width=w](i) / other)
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+
+    def __radd__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return scalar plus tensor elementwise."""
+        return self + other
+
+    def __rsub__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return scalar minus tensor elementwise."""
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm dst_ptr, imm other}:
+            dst_ptr.unsafe_store(i, other - a_ptr.unsafe_load[width=w](i))
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
+        return res^
+
+    def __rmul__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return scalar times tensor elementwise."""
+        return self * other
+
+    def __rtruediv__(
+        self, other: Scalar[Self.dtype]
+    ) -> Self where Self.dtype.is_numeric():
+        """Return scalar divided by tensor elementwise."""
+        var res = Self(self._shape)
+        var n = self.num_elements()
+        var a_ptr = self._data.unsafe_ptr()
+        var dst_ptr = res.data()
+
+        def vec_op[w: Int](i: Int) {imm a_ptr, imm dst_ptr, imm other}:
+            dst_ptr.unsafe_store(i, other / a_ptr.unsafe_load[width=w](i))
+
+        vectorize[simd_width_of[Self.dtype]()](n, vec_op)
         return res^
 
     def write_to(self, mut writer: Some[Writer]):
