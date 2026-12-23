@@ -1184,3 +1184,60 @@ struct CAST:
                 )
 
             vectorize[width](n, vec_cast_bw)
+
+
+struct ABS:
+    """Elementwise absolute value operator."""
+
+    @staticmethod
+    def result_shape(t1_shape: TensorShape) -> TensorShape:
+        """Return output shape matching `t1_shape`."""
+        return t1_shape
+
+    @staticmethod
+    def forward[
+        dt: DType,
+        //,
+        t1_shape: TensorShape,
+    ](res: MutTensorView[dt, _], t1: ImmTensorView[dt, _],):
+        """Compute elementwise absolute value `|t1|`."""
+        var n = t1_shape.num_elements()
+        var res_ptr = res.data()
+        var t1_ptr = t1.data()
+        comptime width = nelts_of[dt]()
+
+        def vec_abs[w: Int](i: Int) {imm res_ptr, imm t1_ptr}:
+            var x = t1_ptr.unsafe_load[width=w](i)
+            res_ptr.unsafe_store(i, abs(x))
+
+        vectorize[width](n, vec_abs)
+
+    @staticmethod
+    def backward[
+        dt: DType,
+        //,
+        ug_shape: TensorShape,
+        t1_shape: TensorShape,
+    ](
+        ug: ImmTensorView[dt, _],
+        t1: ImmTensorView[dt, _],
+        grad: MutTensorView[dt, _],
+    ):
+        """Accumulate `ug * sign(t1)` with `sign(0) = 0`."""
+        comptime acc_dt = accum_dtype[dt]()
+        var n = ug_shape.num_elements()
+        var ug_ptr = ug.data()
+        var t1_ptr = t1.data()
+        var grad_ptr = grad.data()
+        comptime width = nelts_of[dt]()
+
+        def vec_abs_bw[w: Int](i: Int) {imm ug_ptr, imm t1_ptr, imm grad_ptr}:
+            var x = t1_ptr.unsafe_load[width=w](i).cast[acc_dt]()
+            var zero = SIMD[acc_dt, w](0)
+            var one = SIMD[acc_dt, w](1)
+            var sgn = x.gt(zero).select(one, x.lt(zero).select(-one, zero))
+            var du = ug_ptr.unsafe_load[width=w](i).cast[acc_dt]()
+            var g_old = grad_ptr.unsafe_load[width=w](i).cast[acc_dt]()
+            grad_ptr.unsafe_store(i, du.fma(sgn, g_old).cast[dt]())
+
+        vectorize[width](n, vec_abs_bw)

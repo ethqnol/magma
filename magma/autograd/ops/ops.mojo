@@ -7,6 +7,7 @@ from ..attributes import AttributeVector
 from ..symbol import Symbol
 from .attention_ops import CAUSAL_MASK, ROPE
 from .basics import (
+    ABS,
     ADD,
     CAST,
     DIV,
@@ -108,6 +109,7 @@ struct OP(Equatable, TrivialRegisterPassable, Writable):
     comptime GROUPNORM = OP(50, "GROUPNORM")
     comptime CONVTRANSPOSE2D = OP(51, "CONVTRANSPOSE2D")
     comptime BATCHNORM2D = OP(52, "BATCHNORM2D")
+    comptime ABS = OP(53, "ABS")
 
     var id: UInt8
     var name: Bytes[16]
@@ -154,6 +156,8 @@ def static_result_shape(
     """Static result shape for unary operators."""
     if op == OP.EXP:
         return EXP.result_shape(t1_shape)
+    elif op == OP.ABS:
+        return ABS.result_shape(t1_shape)
     elif op == OP.LOG:
         return LOG.result_shape(t1_shape)
     elif op == OP.SUM:
@@ -336,6 +340,11 @@ def forward_op[
             comptime assert (
                 False
             ), t"OP.EXP requires floating-point dtype, got {dt}"
+    elif op == OP.ABS:
+        comptime if dt.is_numeric():
+            ABS.forward[t1_shape](res, t1)
+        else:
+            comptime assert False, t"OP.ABS requires numeric dtype, got {dt}"
     elif op == OP.LOG:
         comptime if dt.is_floating_point():
             LOG.forward[t1_shape](res, t1)
@@ -621,6 +630,13 @@ def backward_op[
             comptime assert (
                 False
             ), t"OP.EXP requires floating-point dtype, got {dt}"
+    elif op == OP.ABS:
+        comptime if dt.is_signed() or dt.is_floating_point():
+            ABS.backward[ug_shape, t1_shape](ug, t1, grad)
+        else:
+            comptime assert (
+                False
+            ), t"OP.ABS backward requires signed or float dtype, got {dt}"
     elif op == OP.LOG:
         comptime if dt.is_floating_point():
             LOG.backward[ug_shape, t1_shape](ug, t1, grad)
