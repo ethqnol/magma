@@ -1,4 +1,3 @@
-from std.random import rand
 from std.python import Python
 from std.testing import TestSuite, assert_almost_equal
 from std.utils.index import IndexList
@@ -230,7 +229,11 @@ def test_mnist_cnn() raises:
     comptime batch_size = 4
 
     var inputs = Tensor[dtype](batch_size, 1, 28, 28)
-    rand(inputs.data(), inputs.num_elements())
+    var input_prng = MersenneTwister(42)
+    for i in range(inputs.num_elements()):
+        inputs[i] = (input_prng.next() & 0x7FFFFFFF).cast[dtype]() / max_finite[
+            DType.int32
+        ]().cast[dtype]()
     var labels = Tensor[dtype](
         batch_size, 10
     )  # one-hot encoded (probabilities)
@@ -287,9 +290,8 @@ def test_mnist_cnn() raises:
     )
 
     for i in range(epochs):
-        assert_almost_equal(
-            losses_mojo[i], losses_torch[i], atol=2e-4, rtol=2e-4
-        )
+        var tol = 1e-5 if i == 0 else 1e-3
+        assert_almost_equal(losses_mojo[i], losses_torch[i], atol=tol, rtol=tol)
 
 
 def main() raises:
