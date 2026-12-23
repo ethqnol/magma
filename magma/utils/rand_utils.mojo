@@ -1,7 +1,6 @@
 from std.algorithm.functional import vectorize
 from std.memory import bitcast
 from std.random import rand, randn
-from std.utils.static_tuple import StaticTuple
 
 from magma import MutTensorView, nelts_of
 
@@ -35,7 +34,7 @@ def rand_normal[
     randn[dt](res.data(), res.num_elements(), mean, std**2)
 
 
-struct MersenneTwister(TrivialRegisterPassable):
+struct MersenneTwister(Copyable, Movable):
     """Pseudo-random generator Mersenne Twister (MT19937-32bit)."""
 
     comptime N: Int = 624
@@ -46,14 +45,14 @@ struct MersenneTwister(TrivialRegisterPassable):
     comptime TEMPERING_MASK_B: UInt32 = 0x9D2C5680
     comptime TEMPERING_MASK_C: UInt32 = 0xEFC60000
 
-    var state: StaticTuple[UInt32, Self.N]
+    var state: List[UInt32]
     var index: Int
 
     def __init__(out self, seed: Int):
         comptime F: UInt32 = 1812433253
 
         self.index = Self.N
-        self.state = StaticTuple[UInt32, Self.N](0)
+        self.state = List[UInt32](length=Self.N, fill=0)
         self.state[0] = UInt32(seed)
 
         for i in range(1, Self.N):
