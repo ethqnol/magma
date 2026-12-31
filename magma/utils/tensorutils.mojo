@@ -1,5 +1,6 @@
 from std.algorithm.functional import vectorize
 from std.math import max, min, sqrt
+from std.memory import unsafe_memcpy, unsafe_stack_allocation
 from std.utils.index import IndexList
 from std.utils.numerics import min_finite
 from max.algorithm import parallelize
@@ -757,6 +758,138 @@ def transpose[
     dt: DType, //, accumulate: Bool = False
 ](res: MutTensorView[dt, _], t: ImmTensorView[dt, _], axes: TensorShape):
     """Create a new transposed tensor of the given tensor t."""
+    var res_ptr = res.data()
+    var t_ptr = t.data()
+    var t_shape = t.shape()
+    var rank = t_shape.rank()
+    var n_elems = t_shape.num_elements()
+
+    if n_elems == 0:
+        return
+
+    # Fast path 1: 4D head permute `(B, A, C, D) <-> (B, C, A, D)`.
+    if (
+        rank == 4
+        and axes.rank() == 4
+        and axes[0] == 0
+        and axes[1] == 2
+        and axes[2] == 1
+        and axes[3] == 3
+    ):
+        var a_dim = t_shape[1]
+        var c_dim = t_shape[2]
+        var d_dim = t_shape[3]
+        var ac = a_dim * c_dim
+        var total_slices = t_shape[0] * ac
+
+        def perm_slice(
+            s: Int,
+        ) {imm res_ptr, imm t_ptr, imm a_dim, imm c_dim, imm d_dim, imm ac}:
+            var b = s // ac
+            var rem = s % ac
+            var a = rem // c_dim
+            var c = rem % c_dim
+            var src_off = s * d_dim
+            var dst_off = ((b * c_dim + c) * a_dim + a) * d_dim
+
+            comptime if accumulate:
+                var dp = res_ptr.unsafe_offset(dst_off)
+                var sp = t_ptr.unsafe_offset(src_off)
+
+                def acc_vec[w: Int](d: Int) {imm dp, imm sp}:
+                    dp.unsafe_store(
+                        d,
+                        dp.unsafe_load[width=w](d) + sp.unsafe_load[width=w](d),
+                    )
+
+                vectorize[nelts_of[dt]()](d_dim, acc_vec)
+            else:
+                unsafe_memcpy(
+                    dest=res_ptr.unsafe_offset(dst_off),
+                    src=t_ptr.unsafe_offset(src_off),
+                    count=d_dim,
+                )
+
+        if n_elems >= PARALLEL_ELEM_THRESHOLD and total_slices >= 2:
+            parallelize(perm_slice, total_slices)
+        else:
+            for s in range(total_slices):
+                perm_slice(s)
+        return
+
+    # Fast path 2: cache-tiled last-two-axes transpose `(..., M, N) -> (..., N, M)`.
+    var is_last2 = rank >= 2 and axes.rank() == rank
+    if is_last2:
+        for i in range(rank - 2):
+            if axes[i] != i:
+                is_last2 = False
+                break
+        if (
+            is_last2
+            and axes[rank - 2] == rank - 1
+            and axes[rank - 1] == rank - 2
+        ):
+            var m_dim = t_shape[rank - 2]
+            var n_dim = t_shape[rank - 1]
+            var mn = m_dim * n_dim
+            var b_total = n_elems // mn
+            comptime TILE = 16
+            var num_m_tiles = (m_dim + TILE - 1) // TILE
+            var num_n_tiles = (n_dim + TILE - 1) // TILE
+            var total_tasks = b_total * num_m_tiles
+
+            def tiled_last2(
+                tid: Int,
+            ) {
+                imm res_ptr,
+                imm t_ptr,
+                imm m_dim,
+                imm n_dim,
+                imm mn,
+                imm num_m_tiles,
+                imm num_n_tiles,
+            }:
+                var b = tid // num_m_tiles
+                var mt = tid % num_m_tiles
+                var r0 = mt * TILE
+                var r_len = min(TILE, m_dim - r0)
+                var base = b * mn
+                var tile = unsafe_stack_allocation[TILE * TILE, Scalar[dt]]()
+
+                for nt in range(num_n_tiles):
+                    var c0 = nt * TILE
+                    var c_len = min(TILE, n_dim - c0)
+                    for r in range(r_len):
+                        var src_row = base + (r0 + r) * n_dim + c0
+                        for c in range(c_len):
+                            tile.unsafe_store(
+                                c * TILE + r, t_ptr[unsafe_offset=src_row + c]
+                            )
+                    for c in range(c_len):
+                        var dst_row = base + (c0 + c) * m_dim + r0
+                        var dp = res_ptr.unsafe_offset(dst_row)
+                        var tp = tile.unsafe_offset(c * TILE)
+
+                        comptime if accumulate:
+
+                            def store_acc[w: Int](r: Int) {imm dp, imm tp}:
+                                dp.unsafe_store(
+                                    r,
+                                    dp.unsafe_load[width=w](r)
+                                    + tp.unsafe_load[width=w](r),
+                                )
+
+                            vectorize[nelts_of[dt]()](r_len, store_acc)
+                        else:
+                            unsafe_memcpy(dest=dp, src=tp, count=r_len)
+
+            if n_elems >= PARALLEL_ELEM_THRESHOLD and total_tasks >= 2:
+                parallelize(tiled_last2, total_tasks)
+            else:
+                for tid in range(total_tasks):
+                    tiled_last2(tid)
+            return
+
     var original_strides = t.strides()
     var transposed_strides = res.strides()
 
@@ -766,9 +899,6 @@ def transpose[
         if t.rank() - 1 == axes[i]:
             position_of_last_rank_new_shape = i
 
-    var res_ptr = res.data()
-    var t_ptr = t.data()
-    var t_shape = t.shape()
     var last_dim = t.dim(t.rank() - 1)
     var out_stride = transposed_strides[position_of_last_rank_new_shape]
 
