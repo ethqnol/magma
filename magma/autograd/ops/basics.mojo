@@ -436,9 +436,13 @@ struct DIV:
 struct DOT:
     @staticmethod
     def result_shape(
-        t1_shape: TensorShape, t2_shape: TensorShape
+        t1_shape: TensorShape,
+        t2_shape: TensorShape,
+        attributes: AttributeVector = AttributeVector(),
     ) -> TensorShape:
-        return matmul_result_shape(t1_shape, t2_shape)
+        var tb_attr = attributes["transpose_b"]
+        var trans_b = tb_attr.value().to_int() != 0 if tb_attr else False
+        return matmul_result_shape(t1_shape, t2_shape, transpose_b=trans_b)
 
     @staticmethod
     def forward[
@@ -446,13 +450,16 @@ struct DOT:
         //,
         t1_shape: TensorShape,
         t2_shape: TensorShape,
+        attributes: AttributeVector = AttributeVector(),
     ](
         res: MutTensorView[dt, _],
         t1: ImmTensorView[dt, _],
         t2: ImmTensorView[dt, _],
     ):
         """Forward pass of the dot operation."""
-        batched_dot[t1_shape, t2_shape](res, t1, t2)
+        comptime tb_attr = attributes["transpose_b"]
+        comptime trans_b = tb_attr.value().to_int() != 0 if tb_attr else False
+        batched_dot[t1_shape, t2_shape, trans_b](res, t1, t2)
 
     @staticmethod
     def backward[
@@ -462,6 +469,7 @@ struct DOT:
         ug_shape: TensorShape,
         t1_shape: TensorShape,
         t2_shape: TensorShape,
+        attributes: AttributeVector = AttributeVector(),
     ](
         ug: ImmTensorView[dt, _],
         t1: ImmTensorView[dt, _],
@@ -469,7 +477,9 @@ struct DOT:
         grad: MutTensorView[dt, _],
     ):
         """Backward operation of dot product."""
-        batched_dot_backward[tensor_id, ug_shape, t1_shape, t2_shape](
+        comptime tb_attr = attributes["transpose_b"]
+        comptime trans_b = tb_attr.value().to_int() != 0 if tb_attr else False
+        batched_dot_backward[tensor_id, ug_shape, t1_shape, t2_shape, trans_b](
             ug, t1, t2, grad
         )
 

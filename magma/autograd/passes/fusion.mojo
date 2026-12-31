@@ -394,6 +394,94 @@ def _fuse_add_norm_parts(
     return fused
 
 
+def _is_last_two_axes_transpose(node: Node) -> Bool:
+    if node.operator != OP.TRANSPOSE:
+        return False
+    if len(node.inputs) != 1 or len(node.outputs) != 1:
+        return False
+    var rank = node.inputs[0].shape.rank()
+    if rank < 2:
+        return False
+    var axes_attr = node.attributes["axes"]
+    if not axes_attr:
+        return rank == 2
+    var axes = axes_attr.value().to_shape()
+    if axes.rank() != rank:
+        return False
+    for i in range(rank - 2):
+        if axes[i] != i:
+            return False
+    return axes[rank - 2] == rank - 1 and axes[rank - 1] == rank - 2
+
+
+def _fuse_transpose_dot_parts(
+    mut nodes: List[Node],
+    outputs: List[Symbol],
+    loss_out: Optional[Symbol],
+    n_syms: Int,
+) -> Int:
+    """Fuse `TRANSPOSE(last two axes) -> DOT / DOT_ADD` into `transpose_b=1`."""
+    if len(nodes) == 0:
+        return 0
+
+    var maps = _build_use_and_producer(nodes, n_syms)
+    ref use_count = maps[0]
+    ref producer = maps[1]
+    var deleted = List[Bool](length=len(nodes), fill=False)
+    var fused = 0
+
+    for j in range(len(nodes)):
+        if deleted[j]:
+            continue
+        var op = nodes[j].operator
+        if op != OP.DOT and op != OP.DOT_ADD:
+            continue
+        if len(nodes[j].inputs) < 2 or len(nodes[j].outputs) != 1:
+            continue
+        if nodes[j].attributes["transpose_b"]:
+            continue
+        if len(nodes[j].attributes) != 0:
+            continue
+
+        var t_sym = nodes[j].inputs[1]
+        var t_sid = Int(t_sym.name)
+        if _is_pinned_root(t_sid, outputs, loss_out):
+            continue
+        if use_count[t_sid] != 1:
+            continue
+        var t_idx = producer[t_sid]
+        if t_idx < 0 or deleted[t_idx]:
+            continue
+        if not _is_last_two_axes_transpose(nodes[t_idx]):
+            continue
+
+        var b_sym = nodes[t_idx].inputs[0]
+        if (
+            b_sym.dtype != t_sym.dtype
+            or b_sym.dtype != nodes[j].inputs[0].dtype
+        ):
+            continue
+
+        var new_inputs = List[Symbol](capacity=len(nodes[j].inputs))
+        new_inputs.append(nodes[j].inputs[0])
+        new_inputs.append(b_sym)
+        if op == OP.DOT_ADD:
+            new_inputs.append(nodes[j].inputs[2])
+        var new_outputs: List[Symbol] = [nodes[j].outputs[0]]
+        nodes[j] = Node(
+            op,
+            new_inputs^,
+            new_outputs^,
+            AttributeVector(Attribute("transpose_b", 1)),
+        )
+        deleted[t_idx] = True
+        fused += 1
+
+    if fused > 0:
+        _compact_nodes(nodes, deleted)
+    return fused
+
+
 def fuse_ops_parts(
     mut nodes: List[Node],
     params: ParamDict,
@@ -407,5 +495,6 @@ def fuse_ops_parts(
         nodes, params, outputs, loss_out, n_syms
     )
     total_fused += _fuse_dot_add_parts(nodes, outputs, loss_out, n_syms)
+    total_fused += _fuse_transpose_dot_parts(nodes, outputs, loss_out, n_syms)
     total_fused += _fuse_add_norm_parts(nodes, outputs, loss_out, n_syms)
     return total_fused

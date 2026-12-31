@@ -121,9 +121,9 @@ def test_fused_softmax_variants_and_sdpa_parity() raises:
     comptime raw_g = build_sdpa_graph(False)
     comptime comp_g = build_sdpa_graph(True)
 
-    assert_equal(comp_g.compile_stats.fused_ops, 1)
+    assert_equal(comp_g.compile_stats.fused_ops, 2)
     assert_true(comp_g.compile_stats.removed_params >= 1)
-    assert_equal(comptime (len(comp_g.nodes)), comptime (len(raw_g.nodes)) - 6)
+    assert_equal(comptime (len(comp_g.nodes)), comptime (len(raw_g.nodes)) - 7)
 
     var has_fused_sm = False
     comptime for i in range(len(comp_g.nodes)):

@@ -239,6 +239,55 @@ def calculate_block_t2[
         vectorize[nelts](BLOCK_N, vec_store)
 
 
+@always_inline
+def calculate_block_t2_bias[
+    M: Int,
+    N: Int,
+    K: Int,
+    BLOCK_M: Int,
+    BLOCK_N: Int,
+    nelts: Int,
+    dt: DType = dtype,
+](
+    res: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bias: ImmPointer[Scalar[dt], _],
+    bm: Int,
+    bn: Int,
+):
+    """Compute a tile of `A(M, K) @ B(N, K)^T + bias` with packed `B`."""
+    comptime acc_dt = accum_dtype[dt]()
+    comptime BLOCK_K = 32
+    comptime K_REM = K % BLOCK_K
+    var acc = unsafe_stack_allocation[BLOCK_M * BLOCK_N, Scalar[acc_dt]]()
+    unsafe_memset_zero(acc, BLOCK_M * BLOCK_N)
+    var b_panel = unsafe_stack_allocation[BLOCK_K * BLOCK_N, Scalar[acc_dt]]()
+
+    for bk_outer in range(0, K // BLOCK_K):
+        _accum_panel_t2[M, K, BLOCK_M, BLOCK_N, BLOCK_K, nelts, dt, acc_dt](
+            acc, b_panel, A, B, bm, bn, bk_outer * BLOCK_K
+        )
+
+    comptime if K_REM > 0:
+        _accum_panel_t2[M, K, BLOCK_M, BLOCK_N, K_REM, nelts, dt, acc_dt](
+            acc, b_panel, A, B, bm, bn, K - K_REM
+        )
+
+    for m in range(BLOCK_M):
+
+        def vec_store[
+            w: Int
+        ](n: Int) {imm res, imm acc, imm bias, imm bm, imm bn, imm m}:
+            var sum_v = (
+                acc.unsafe_load[width=w](m * BLOCK_N + n)
+                + bias.unsafe_load[width=w](bn + n).cast[acc_dt]()
+            )
+            res.unsafe_store((bm + m) * N + (bn + n), sum_v.cast[dt]())
+
+        vectorize[nelts](BLOCK_N, vec_store)
+
+
 comptime BLAS_GEMM_FLOPS = 1_000_000
 comptime USE_MAGMA_BLAS = get_defined_int["MAGMA_BLAS", 0]() != 0
 comptime GEMM_BLOCK_M = 6
@@ -866,7 +915,11 @@ def _gemm_packed_2d[
                 var n_tiles_m = S_M if s_idx < num_full_strips else S_M_REM
                 for mi in range(n_tiles_m):
                     var row = bm + mi * BLOCK_M
-                    comptime if has_bias:
+                    comptime if has_bias and trans_b:
+                        calculate_block_t2_bias[
+                            M, N, K, BLOCK_M, N_REM, nelts, dt
+                        ](C, A, B, bias, row, bn)
+                    elif has_bias:
                         calculate_block_bias[
                             M, N, K, BLOCK_M, N_REM, nelts, dt
                         ](C, A, B, bias, row, bn)
@@ -895,7 +948,11 @@ def _gemm_packed_2d[
         var bm = M - M_REM
         for n_outer in range(num_n_tiles):
             var bn = n_outer * BLOCK_N
-            comptime if has_bias:
+            comptime if has_bias and trans_b:
+                calculate_block_t2_bias[M, N, K, M_REM, BLOCK_N, nelts, dt](
+                    C, A, B, bias, bm, bn
+                )
+            elif has_bias:
                 calculate_block_bias[M, N, K, M_REM, BLOCK_N, nelts, dt](
                     C, A, B, bias, bm, bn
                 )
@@ -914,7 +971,11 @@ def _gemm_packed_2d[
 
         comptime if N_REM > 0:
             var bn = N - N_REM
-            comptime if has_bias:
+            comptime if has_bias and trans_b:
+                calculate_block_t2_bias[M, N, K, M_REM, N_REM, nelts, dt](
+                    C, A, B, bias, bm, bn
+                )
+            elif has_bias:
                 calculate_block_bias[M, N, K, M_REM, N_REM, nelts, dt](
                     C, A, B, bias, bm, bn
                 )
@@ -1180,18 +1241,24 @@ def batch_prefix(shape: TensorShape) -> TensorShape:
 
 @always_inline
 def matmul_result_shape(
-    t1_shape: TensorShape, t2_shape: TensorShape
+    t1_shape: TensorShape,
+    t2_shape: TensorShape,
+    transpose_b: Bool = False,
 ) -> TensorShape:
     """Compute output shape for 2D or N-D batched matmul with broadcast."""
     if t1_shape.rank() == 2 and t2_shape.rank() == 2:
-        return TensorShape(t1_shape[0], t2_shape[1])
+        var n_dim = t2_shape[0] if transpose_b else t2_shape[1]
+        return TensorShape(t1_shape[0], n_dim)
     var b_out = broadcast_shapes(batch_prefix(t1_shape), batch_prefix(t2_shape))
     var res_rank = b_out.rank() + 2
     var dims = IndexList[MAX_RANK](-1)
     for i in range(b_out.rank()):
         dims[i] = b_out[i]
     dims[b_out.rank()] = t1_shape[t1_shape.rank() - 2]
-    dims[b_out.rank() + 1] = t2_shape[t2_shape.rank() - 1]
+    var n_dim = t2_shape[t2_shape.rank() - 2] if transpose_b else t2_shape[
+        t2_shape.rank() - 1
+    ]
+    dims[b_out.rank() + 1] = n_dim
     return TensorShape(rank=res_rank, shape=dims)
 
 
@@ -1212,20 +1279,29 @@ def _batch_index[
 
 @always_inline
 def batched_dot[
-    dt: DType, //, t1_shape: TensorShape, t2_shape: TensorShape
+    dt: DType,
+    //,
+    t1_shape: TensorShape,
+    t2_shape: TensorShape,
+    transpose_b: Bool = False,
 ](
     res: MutTensorView[dt, _],
     t1: ImmTensorView[dt, _],
     t2: ImmTensorView[dt, _],
 ):
-    """Compute 2D or N-D batched matrix multiplication with batch broadcast."""
+    """Compute 2D or N-D batched matmul with optional `transpose_b`."""
     comptime if t2_shape.rank() == 2:
         comptime K = t1_shape[t1_shape.rank() - 1]
         comptime M_total = t1_shape.num_elements() // K
-        comptime N = t2_shape[1]
-        dot_2d[M_total, N, K, accumulate=False, parallel=True, dt=dt](
-            res.data(), t1.data(), t2.data()
-        )
+        comptime N = t2_shape[0] if transpose_b else t2_shape[1]
+        comptime if transpose_b:
+            dot_2d_transpose_t2[
+                M_total, N, K, accumulate=False, parallel=True, dt=dt
+            ](res.data(), t1.data(), t2.data())
+        else:
+            dot_2d[M_total, N, K, accumulate=False, parallel=True, dt=dt](
+                res.data(), t1.data(), t2.data()
+            )
     else:
         comptime b1 = batch_prefix(t1_shape)
         comptime b2 = batch_prefix(t2_shape)
@@ -1234,7 +1310,11 @@ def batched_dot[
         comptime total_batches = b_out.num_elements()
         comptime M = t1_shape[t1_shape.rank() - 2]
         comptime K = t1_shape[t1_shape.rank() - 1]
-        comptime N = t2_shape[t2_shape.rank() - 1]
+        comptime N = (
+            t2_shape[t2_shape.rank() - 2] if transpose_b else t2_shape[
+                t2_shape.rank() - 1
+            ]
+        )
         comptime s1 = broadcast_calculate_strides[b_rank, b1, b_out]()
         comptime s2 = broadcast_calculate_strides[b_rank, b2, b_out]()
 
@@ -1250,22 +1330,40 @@ def batched_dot[
             def batch_fwd(b: Int) {imm res_ptr, imm t1_ptr, imm t2_ptr}:
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                 var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                dot_2d[M, N, K, accumulate=False, parallel=False, dt=dt](
-                    res_ptr.unsafe_offset(b * M * N),
-                    t1_ptr.unsafe_offset(b1_idx * M * K),
-                    t2_ptr.unsafe_offset(b2_idx * K * N),
-                )
+                comptime if transpose_b:
+                    dot_2d_transpose_t2[
+                        M, N, K, accumulate=False, parallel=False, dt=dt
+                    ](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * N * K),
+                    )
+                else:
+                    dot_2d[M, N, K, accumulate=False, parallel=False, dt=dt](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * K * N),
+                    )
 
             parallelize(batch_fwd, total_batches)
         else:
             for b in range(total_batches):
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                 var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                dot_2d[M, N, K, accumulate=False, parallel=True, dt=dt](
-                    res_ptr.unsafe_offset(b * M * N),
-                    t1_ptr.unsafe_offset(b1_idx * M * K),
-                    t2_ptr.unsafe_offset(b2_idx * K * N),
-                )
+                comptime if transpose_b:
+                    dot_2d_transpose_t2[
+                        M, N, K, accumulate=False, parallel=True, dt=dt
+                    ](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * N * K),
+                    )
+                else:
+                    dot_2d[M, N, K, accumulate=False, parallel=True, dt=dt](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * K * N),
+                    )
 
 
 @always_inline
@@ -1276,6 +1374,7 @@ def batched_dot_backward[
     ug_shape: TensorShape,
     t1_shape: TensorShape,
     t2_shape: TensorShape,
+    transpose_b: Bool = False,
 ](
     ug: ImmTensorView[dt, _],
     t1: ImmTensorView[dt, _],
@@ -1286,15 +1385,25 @@ def batched_dot_backward[
     comptime if t2_shape.rank() == 2:
         comptime K = t1_shape[t1_shape.rank() - 1]
         comptime M_total = t1_shape.num_elements() // K
-        comptime N = t2_shape[1]
-        comptime if tensor_id == 0:
-            dot_2d_transpose_t2[
-                M_total, K, N, accumulate=True, parallel=True, dt=dt
-            ](grad.data(), ug.data(), t2.data())
+        comptime N = t2_shape[0] if transpose_b else t2_shape[1]
+        comptime if transpose_b:
+            comptime if tensor_id == 0:
+                dot_2d[M_total, K, N, accumulate=True, parallel=True, dt=dt](
+                    grad.data(), ug.data(), t2.data()
+                )
+            else:
+                dot_2d_transpose_t1[
+                    N, K, M_total, accumulate=True, parallel=True, dt=dt
+                ](grad.data(), ug.data(), t1.data())
         else:
-            dot_2d_transpose_t1[
-                K, N, M_total, accumulate=True, parallel=True, dt=dt
-            ](grad.data(), t1.data(), ug.data())
+            comptime if tensor_id == 0:
+                dot_2d_transpose_t2[
+                    M_total, K, N, accumulate=True, parallel=True, dt=dt
+                ](grad.data(), ug.data(), t2.data())
+            else:
+                dot_2d_transpose_t1[
+                    K, N, M_total, accumulate=True, parallel=True, dt=dt
+                ](grad.data(), t1.data(), ug.data())
     else:
         comptime b_out = batch_prefix(ug_shape)
         comptime b1 = batch_prefix(t1_shape)
@@ -1303,7 +1412,11 @@ def batched_dot_backward[
         comptime total_batches = b_out.num_elements()
         comptime M = t1_shape[t1_shape.rank() - 2]
         comptime K = t1_shape[t1_shape.rank() - 1]
-        comptime N = t2_shape[t2_shape.rank() - 1]
+        comptime N = (
+            t2_shape[t2_shape.rank() - 2] if transpose_b else t2_shape[
+                t2_shape.rank() - 1
+            ]
+        )
         comptime s1 = broadcast_calculate_strides[b_rank, b1, b_out]()
         comptime s2 = broadcast_calculate_strides[b_rank, b2, b_out]()
 
@@ -1323,26 +1436,40 @@ def batched_dot_backward[
                     b: Int,
                 ) {imm grad_ptr, imm ug_ptr, imm t2_ptr}:
                     var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                    dot_2d_transpose_t2[
-                        M, K, N, accumulate=True, parallel=False, dt=dt
-                    ](
-                        grad_ptr.unsafe_offset(b * M * K),
-                        ug_ptr.unsafe_offset(b * M * N),
-                        t2_ptr.unsafe_offset(b2_idx * K * N),
-                    )
+                    comptime if transpose_b:
+                        dot_2d[M, K, N, accumulate=True, parallel=False, dt=dt](
+                            grad_ptr.unsafe_offset(b * M * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                            t2_ptr.unsafe_offset(b2_idx * N * K),
+                        )
+                    else:
+                        dot_2d_transpose_t2[
+                            M, K, N, accumulate=True, parallel=False, dt=dt
+                        ](
+                            grad_ptr.unsafe_offset(b * M * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                            t2_ptr.unsafe_offset(b2_idx * K * N),
+                        )
 
                 parallelize(batch_bw_lhs, total_batches)
             else:
                 for b in range(total_batches):
                     var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                     var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                    dot_2d_transpose_t2[
-                        M, K, N, accumulate=True, parallel=True, dt=dt
-                    ](
-                        grad_ptr.unsafe_offset(b1_idx * M * K),
-                        ug_ptr.unsafe_offset(b * M * N),
-                        t2_ptr.unsafe_offset(b2_idx * K * N),
-                    )
+                    comptime if transpose_b:
+                        dot_2d[M, K, N, accumulate=True, parallel=True, dt=dt](
+                            grad_ptr.unsafe_offset(b1_idx * M * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                            t2_ptr.unsafe_offset(b2_idx * N * K),
+                        )
+                    else:
+                        dot_2d_transpose_t2[
+                            M, K, N, accumulate=True, parallel=True, dt=dt
+                        ](
+                            grad_ptr.unsafe_offset(b1_idx * M * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                            t2_ptr.unsafe_offset(b2_idx * K * N),
+                        )
         else:
             var t1_ptr = t1.data()
             comptime if (
@@ -1355,26 +1482,44 @@ def batched_dot_backward[
                     b: Int,
                 ) {imm grad_ptr, imm t1_ptr, imm ug_ptr}:
                     var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
-                    dot_2d_transpose_t1[
-                        K, N, M, accumulate=True, parallel=False, dt=dt
-                    ](
-                        grad_ptr.unsafe_offset(b * K * N),
-                        t1_ptr.unsafe_offset(b1_idx * M * K),
-                        ug_ptr.unsafe_offset(b * M * N),
-                    )
+                    comptime if transpose_b:
+                        dot_2d_transpose_t1[
+                            N, K, M, accumulate=True, parallel=False, dt=dt
+                        ](
+                            grad_ptr.unsafe_offset(b * N * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                            t1_ptr.unsafe_offset(b1_idx * M * K),
+                        )
+                    else:
+                        dot_2d_transpose_t1[
+                            K, N, M, accumulate=True, parallel=False, dt=dt
+                        ](
+                            grad_ptr.unsafe_offset(b * K * N),
+                            t1_ptr.unsafe_offset(b1_idx * M * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                        )
 
                 parallelize(batch_bw_rhs, total_batches)
             else:
                 for b in range(total_batches):
                     var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                     var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                    dot_2d_transpose_t1[
-                        K, N, M, accumulate=True, parallel=True, dt=dt
-                    ](
-                        grad_ptr.unsafe_offset(b2_idx * K * N),
-                        t1_ptr.unsafe_offset(b1_idx * M * K),
-                        ug_ptr.unsafe_offset(b * M * N),
-                    )
+                    comptime if transpose_b:
+                        dot_2d_transpose_t1[
+                            N, K, M, accumulate=True, parallel=True, dt=dt
+                        ](
+                            grad_ptr.unsafe_offset(b2_idx * N * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                            t1_ptr.unsafe_offset(b1_idx * M * K),
+                        )
+                    else:
+                        dot_2d_transpose_t1[
+                            K, N, M, accumulate=True, parallel=True, dt=dt
+                        ](
+                            grad_ptr.unsafe_offset(b2_idx * K * N),
+                            t1_ptr.unsafe_offset(b1_idx * M * K),
+                            ug_ptr.unsafe_offset(b * M * N),
+                        )
 
 
 @always_inline
@@ -1453,22 +1598,50 @@ def dot_2d_bias[
 
 
 @always_inline
+def dot_2d_bias_transpose_t2[
+    M: Int,
+    N: Int,
+    K: Int,
+    parallel: Bool = True,
+    dt: DType = dtype,
+](
+    res: MutPointer[Scalar[dt], _],
+    A: ImmPointer[Scalar[dt], _],
+    B: ImmPointer[Scalar[dt], _],
+    bias: ImmPointer[Scalar[dt], _],
+):
+    """Compute `res = A @ B^T + bias` for 2D inputs and 1D bias."""
+    _gemm_packed_2d[M, N, K, False, True, False, True, parallel, dt](
+        res, A, B, bias
+    )
+
+
+@always_inline
 def batched_dot_bias[
-    dt: DType, //, t1_shape: TensorShape, t2_shape: TensorShape
+    dt: DType,
+    //,
+    t1_shape: TensorShape,
+    t2_shape: TensorShape,
+    transpose_b: Bool = False,
 ](
     res: MutTensorView[dt, _],
     t1: ImmTensorView[dt, _],
     t2: ImmTensorView[dt, _],
     bias: ImmTensorView[dt, _],
 ):
-    """Compute 2D or batched `t1 @ t2 + bias` with fused bias epilogue."""
+    """Compute 2D or batched `t1 @ t2 + bias` with optional `transpose_b`."""
     comptime if t2_shape.rank() == 2:
         comptime K = t1_shape[t1_shape.rank() - 1]
         comptime M_total = t1_shape.num_elements() // K
-        comptime N = t2_shape[1]
-        dot_2d_bias[M_total, N, K, parallel=True, dt=dt](
-            res.data(), t1.data(), t2.data(), bias.data()
-        )
+        comptime N = t2_shape[0] if transpose_b else t2_shape[1]
+        comptime if transpose_b:
+            dot_2d_bias_transpose_t2[M_total, N, K, parallel=True, dt=dt](
+                res.data(), t1.data(), t2.data(), bias.data()
+            )
+        else:
+            dot_2d_bias[M_total, N, K, parallel=True, dt=dt](
+                res.data(), t1.data(), t2.data(), bias.data()
+            )
     else:
         comptime b1 = batch_prefix(t1_shape)
         comptime b2 = batch_prefix(t2_shape)
@@ -1477,7 +1650,11 @@ def batched_dot_bias[
         comptime total_batches = b_out.num_elements()
         comptime M = t1_shape[t1_shape.rank() - 2]
         comptime K = t1_shape[t1_shape.rank() - 1]
-        comptime N = t2_shape[t2_shape.rank() - 1]
+        comptime N = (
+            t2_shape[t2_shape.rank() - 2] if transpose_b else t2_shape[
+                t2_shape.rank() - 1
+            ]
+        )
         comptime s1 = broadcast_calculate_strides[b_rank, b1, b_out]()
         comptime s2 = broadcast_calculate_strides[b_rank, b2, b_out]()
 
@@ -1496,21 +1673,37 @@ def batched_dot_bias[
             ) {imm res_ptr, imm t1_ptr, imm t2_ptr, imm bias_ptr}:
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                 var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                dot_2d_bias[M, N, K, parallel=False, dt=dt](
-                    res_ptr.unsafe_offset(b * M * N),
-                    t1_ptr.unsafe_offset(b1_idx * M * K),
-                    t2_ptr.unsafe_offset(b2_idx * K * N),
-                    bias_ptr,
-                )
+                comptime if transpose_b:
+                    dot_2d_bias_transpose_t2[M, N, K, parallel=False, dt=dt](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * N * K),
+                        bias_ptr,
+                    )
+                else:
+                    dot_2d_bias[M, N, K, parallel=False, dt=dt](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * K * N),
+                        bias_ptr,
+                    )
 
             parallelize(batch_fwd, total_batches)
         else:
             for b in range(total_batches):
                 var b1_idx = _batch_index[b_rank, b1, b_out, s1](b)
                 var b2_idx = _batch_index[b_rank, b2, b_out, s2](b)
-                dot_2d_bias[M, N, K, parallel=True, dt=dt](
-                    res_ptr.unsafe_offset(b * M * N),
-                    t1_ptr.unsafe_offset(b1_idx * M * K),
-                    t2_ptr.unsafe_offset(b2_idx * K * N),
-                    bias_ptr,
-                )
+                comptime if transpose_b:
+                    dot_2d_bias_transpose_t2[M, N, K, parallel=True, dt=dt](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * N * K),
+                        bias_ptr,
+                    )
+                else:
+                    dot_2d_bias[M, N, K, parallel=True, dt=dt](
+                        res_ptr.unsafe_offset(b * M * N),
+                        t1_ptr.unsafe_offset(b1_idx * M * K),
+                        t2_ptr.unsafe_offset(b2_idx * K * N),
+                        bias_ptr,
+                    )

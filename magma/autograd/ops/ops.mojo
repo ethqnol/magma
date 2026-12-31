@@ -244,7 +244,7 @@ def static_result_shape(
     elif op == OP.POW:
         return POW.result_shape(t1_shape, t2_shape)
     elif op == OP.DOT:
-        return DOT.result_shape(t1_shape, t2_shape)
+        return DOT.result_shape(t1_shape, t2_shape, attributes)
     elif op == OP.EMBEDDING:
         return EMBEDDING.result_shape(t1_shape, t2_shape)
     elif op == OP.CROSS_ENTROPY_IDX:
@@ -283,7 +283,7 @@ def static_result_shape(
             t1_shape, t2_shape, t3_shape, attributes
         )
     elif op == OP.DOT_ADD:
-        return DOT_ADD.result_shape(t1_shape, t2_shape, t3_shape)
+        return DOT_ADD.result_shape(t1_shape, t2_shape, t3_shape, attributes)
     elif op == OP.ADD_RMSNORM:
         return ADD_RMSNORM.result_shape(t1_shape, t2_shape, t3_shape)
     else:
@@ -503,7 +503,7 @@ def forward_op[
                 False
             ), t"OP.POW requires floating-point dtype, got {dt}"
     elif op == OP.DOT:
-        DOT.forward[t1_shape, t2_shape](res, t1, t2)
+        DOT.forward[t1_shape, t2_shape, attributes](res, t1, t2)
     elif op == OP.RMSNORM:
         comptime if dt.is_floating_point():
             RMSNORM.forward[t1_shape, t2_shape, attributes](res, t1, t2)
@@ -590,7 +590,9 @@ def forward_op[
                 False
             ), t"OP.CONVTRANSPOSE2D requires floating-point dtype, got {dt}"
     elif op == OP.DOT_ADD:
-        DOT_ADD.forward[t1_shape, t2_shape, t3_shape](res, t1, t2, t3)
+        DOT_ADD.forward[t1_shape, t2_shape, t3_shape, attributes](
+            res, t1, t2, t3
+        )
     else:
         print("[ERROR] Operator not found.")
 
@@ -800,7 +802,9 @@ def backward_op[
                 False
             ), t"OP.POW requires floating-point dtype, got {dt}"
     elif op == OP.DOT:
-        DOT.backward[tensor_id, ug_shape, t1_shape, t2_shape](ug, t1, t2, grad)
+        DOT.backward[tensor_id, ug_shape, t1_shape, t2_shape, attributes](
+            ug, t1, t2, grad
+        )
     elif op == OP.RMSNORM:
         comptime if dt.is_floating_point():
             RMSNORM.backward[
@@ -900,9 +904,9 @@ def backward_op[
                 False
             ), t"OP.CONVTRANSPOSE2D requires floating-point dtype, got {dt}"
     elif op == OP.DOT_ADD:
-        DOT_ADD.backward[tensor_id, ug_shape, t1_shape, t2_shape, t3_shape](
-            ug, t1, t2, t3, grad
-        )
+        DOT_ADD.backward[
+            tensor_id, ug_shape, t1_shape, t2_shape, t3_shape, attributes
+        ](ug, t1, t2, t3, grad)
     else:
         print("[ERROR] Operator not found.")
 

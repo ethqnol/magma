@@ -26,10 +26,17 @@ struct DOT_ADD:
 
     @staticmethod
     def result_shape(
-        t1_shape: TensorShape, t2_shape: TensorShape, b_shape: TensorShape
+        t1_shape: TensorShape,
+        t2_shape: TensorShape,
+        b_shape: TensorShape,
+        attributes: AttributeVector = AttributeVector(),
     ) -> TensorShape:
         """Validate operand shapes and return `matmul_result_shape`."""
-        var out_shape = matmul_result_shape(t1_shape, t2_shape)
+        var tb_attr = attributes["transpose_b"]
+        var trans_b = tb_attr.value().to_int() != 0 if tb_attr else False
+        var out_shape = matmul_result_shape(
+            t1_shape, t2_shape, transpose_b=trans_b
+        )
         var out_dim = out_shape[out_shape.rank() - 1]
         if b_shape.rank() != 1 or b_shape[0] != out_dim:
             abort("DOT_ADD bias must have 1D shape matching output features")
@@ -42,6 +49,7 @@ struct DOT_ADD:
         t1_shape: TensorShape,
         t2_shape: TensorShape,
         b_shape: TensorShape,
+        attributes: AttributeVector = AttributeVector(),
     ](
         res: MutTensorView[dt, _],
         t1: ImmTensorView[dt, _],
@@ -49,7 +57,9 @@ struct DOT_ADD:
         b: ImmTensorView[dt, _],
     ):
         """Compute `res = t1 @ t2 + b` in a single tiled pass."""
-        batched_dot_bias[t1_shape, t2_shape](res, t1, t2, b)
+        comptime tb_attr = attributes["transpose_b"]
+        comptime trans_b = tb_attr.value().to_int() != 0 if tb_attr else False
+        batched_dot_bias[t1_shape, t2_shape, trans_b](res, t1, t2, b)
 
     @staticmethod
     def backward[
@@ -60,6 +70,7 @@ struct DOT_ADD:
         t1_shape: TensorShape,
         t2_shape: TensorShape,
         b_shape: TensorShape,
+        attributes: AttributeVector = AttributeVector(),
     ](
         ug: ImmTensorView[dt, _],
         t1: ImmTensorView[dt, _],
@@ -68,10 +79,12 @@ struct DOT_ADD:
         grad: MutTensorView[dt, _],
     ):
         """Accumulate gradients for `t1`, `t2`, or 1D bias `b`."""
+        comptime tb_attr = attributes["transpose_b"]
+        comptime trans_b = tb_attr.value().to_int() != 0 if tb_attr else False
         comptime if tensor_id < 2:
-            batched_dot_backward[tensor_id, ug_shape, t1_shape, t2_shape](
-                ug, t1, t2, grad
-            )
+            batched_dot_backward[
+                tensor_id, ug_shape, t1_shape, t2_shape, trans_b
+            ](ug, t1, t2, grad)
         else:
             comptime N = b_shape[0]
             comptime M_total = ug_shape.num_elements() // N
