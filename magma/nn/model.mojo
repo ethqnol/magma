@@ -452,15 +452,28 @@ struct Model[
                 ), "Operator output DType mismatch"
 
                 comptime if num_operands == 1:
-                    # SAFETY: `out` and `t1` are distinct symbols in `tensors`.
-                    forward_op[op, t1.shape, attrs](
-                        self.parameters.tensors.unsafe_disjoint_mut_view[op_dt](
-                            out
-                        ),
-                        self.parameters.tensors.unsafe_disjoint_imm_view[op_dt](
-                            t1
-                        ),
+                    comptime is_view_alias = (
+                        (op == OP.RESHAPE or op == OP.FLATTEN)
+                        and Int(out.name) < len(Self.g.buffer_aliases)
+                        and Self.g.buffer_aliases[Int(out.name)] >= 0
+                        and Self.g.buffer_aliases[Int(out.name)]
+                        == (
+                            Self.g.buffer_aliases[Int(t1.name)] if (
+                                Int(t1.name) < len(Self.g.buffer_aliases)
+                                and Self.g.buffer_aliases[Int(t1.name)] >= 0
+                            ) else Int(t1.name)
+                        )
                     )
+                    comptime if not is_view_alias:
+                        # SAFETY: `out` and `t1` are distinct symbols in `tensors`.
+                        forward_op[op, t1.shape, attrs](
+                            self.parameters.tensors.unsafe_disjoint_mut_view[
+                                op_dt
+                            ](out),
+                            self.parameters.tensors.unsafe_disjoint_imm_view[
+                                op_dt
+                            ](t1),
+                        )
                 elif num_operands == 2:
                     comptime t2 = Self.g.nodes[i].inputs[1]
                     comptime assert (

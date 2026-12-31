@@ -224,15 +224,20 @@ def plan_activation_buffers_parts(
         return (slots_before, slots_before, bytes_before, bytes_before)
 
     var n_syms = Int(symbol_count)
+    var is_graph_root = List[Bool](length=n_syms, fill=False)
     var pinned = List[Bool](length=n_syms, fill=False)
 
     for i in range(len(inputs)):
+        _pin_symbol(inputs[i], is_graph_root, n_syms)
         _pin_symbol(inputs[i], pinned, n_syms)
     for i in range(len(params.symbols)):
+        _pin_symbol(params.symbols[i], is_graph_root, n_syms)
         _pin_symbol(params.symbols[i], pinned, n_syms)
     for i in range(len(outputs)):
+        _pin_symbol(outputs[i], is_graph_root, n_syms)
         _pin_symbol(outputs[i], pinned, n_syms)
     if loss_out:
+        _pin_symbol(loss_out.value(), is_graph_root, n_syms)
         _pin_symbol(loss_out.value(), pinned, n_syms)
 
     if not inference_only:
@@ -261,10 +266,46 @@ def plan_activation_buffers_parts(
 
     for i in range(len(nodes)):
         ref node = nodes[i]
+        var is_view_op = (
+            (node.operator == OP.RESHAPE or node.operator == OP.FLATTEN)
+            and len(node.inputs) == 1
+            and len(node.outputs) == 1
+        )
         for j in range(len(node.outputs)):
             var out = node.outputs[j]
             var oid = Int(out.name)
             var nb = out.shape.num_elements() * dtype_byte_width(out.dtype)
+
+            # Zero-copy view alias for RESHAPE / FLATTEN intermediates.
+            if (
+                is_view_op
+                and oid >= 0
+                and oid < n_syms
+                and not is_graph_root[oid]
+            ):
+                var inp = node.inputs[0]
+                var iid = Int(inp.name)
+                if (
+                    iid >= 0
+                    and iid < n_syms
+                    and inp.dtype == out.dtype
+                    and inp.shape.num_elements() == out.shape.num_elements()
+                ):
+                    var in_root = aliases[iid] if aliases[iid] >= 0 else iid
+                    aliases[oid] = in_root
+                    var ext_end = len(nodes) if pinned[oid] else last_use[oid]
+                    if pinned[oid]:
+                        pinned[in_root] = True
+                    if ext_end > last_use[in_root]:
+                        last_use[in_root] = ext_end
+                    for p in range(len(pool_owner)):
+                        if (
+                            pool_owner[p] == in_root
+                            and ext_end > pool_last_use[p]
+                        ):
+                            pool_last_use[p] = ext_end
+                            break
+                    continue
 
             if oid < 0 or oid >= n_syms or pinned[oid]:
                 slots_after += 1
@@ -332,7 +373,7 @@ def validate_buffer_aliases_parts(
 
     var sym_shape = List[TensorShape](length=n_syms, fill=TensorShape())
     var sym_dtype = List[DType](length=n_syms, fill=DType.float32)
-    var birth = List[Int](length=n_syms, fill=-1)
+    var birth = List[Int](length=n_syms, fill=-2)
     var last_use = List[Int](length=n_syms, fill=-1)
 
     for i in range(len(inputs)):
@@ -340,11 +381,13 @@ def validate_buffer_aliases_parts(
         var sid = Int(sym.name)
         sym_shape[sid] = sym.shape
         sym_dtype[sid] = sym.dtype
+        birth[sid] = -1
     for i in range(len(params.symbols)):
         var sym = params.symbols[i]
         var sid = Int(sym.name)
         sym_shape[sid] = sym.shape
         sym_dtype[sid] = sym.dtype
+        birth[sid] = -1
 
     for i in range(len(nodes)):
         ref node = nodes[i]
@@ -364,46 +407,84 @@ def validate_buffer_aliases_parts(
 
     for i in range(len(nodes)):
         ref node = nodes[i]
+        var is_view_op = (
+            (node.operator == OP.RESHAPE or node.operator == OP.FLATTEN)
+            and len(node.inputs) == 1
+            and len(node.outputs) == 1
+        )
         for j in range(len(node.outputs)):
             var out = node.outputs[j]
             var oid = Int(out.name)
             var target = buffer_aliases[oid]
             var root = oid
+            var is_view_alias = False
 
             if target >= 0:
                 if target >= n_syms or buffer_aliases[target] >= 0:
                     abort(
                         "Buffer alias validation failed: invalid alias target"
                     )
-                if birth[target] < 0 or birth[target] >= i:
-                    abort(
-                        "Buffer alias validation failed: target not born"
-                        " before consumer node"
+                if is_view_op:
+                    var iid = Int(node.inputs[0].name)
+                    var in_root = (
+                        buffer_aliases[iid] if buffer_aliases[iid] >= 0 else iid
                     )
-                if sym_dtype[target] != out.dtype:
-                    abort(
-                        "Buffer alias validation failed: alias dtype mismatch"
-                    )
-                if sym_shape[target] != out.shape:
-                    abort(
-                        "Buffer alias validation failed: alias shape mismatch"
-                    )
-                if slot_busy_until[target] >= i:
-                    abort(
-                        "Buffer alias validation failed: overlapping live"
-                        " buffer reuse"
-                    )
+                    is_view_alias = target == in_root
+
+                if is_view_alias:
+                    if birth[target] < -1 or birth[target] >= i:
+                        abort(
+                            "Buffer alias validation failed: view target not"
+                            " born before consumer node"
+                        )
+                    if sym_dtype[target] != out.dtype:
+                        abort(
+                            "Buffer alias validation failed: alias dtype"
+                            " mismatch"
+                        )
+                    if (
+                        sym_shape[target].num_elements()
+                        != out.shape.num_elements()
+                    ):
+                        abort(
+                            "Buffer alias validation failed: view alias element"
+                            " count mismatch"
+                        )
+                else:
+                    if birth[target] < 0 or birth[target] >= i:
+                        abort(
+                            "Buffer alias validation failed: target not born"
+                            " before consumer node"
+                        )
+                    if sym_dtype[target] != out.dtype:
+                        abort(
+                            "Buffer alias validation failed: alias dtype"
+                            " mismatch"
+                        )
+                    if sym_shape[target] != out.shape:
+                        abort(
+                            "Buffer alias validation failed: alias shape"
+                            " mismatch"
+                        )
+                    if slot_busy_until[target] >= i:
+                        abort(
+                            "Buffer alias validation failed: overlapping live"
+                            " buffer reuse"
+                        )
                 root = target
 
-            slot_busy_until[root] = last_use[oid]
-
-            for k in range(len(node.inputs)):
-                var iid = Int(node.inputs[k].name)
-                var in_root = (
-                    buffer_aliases[iid] if buffer_aliases[iid] >= 0 else iid
-                )
-                if in_root == root:
-                    abort(
-                        "Buffer alias validation failed: node output aliases"
-                        " own input"
+            if is_view_alias:
+                if last_use[oid] > slot_busy_until[root]:
+                    slot_busy_until[root] = last_use[oid]
+            else:
+                slot_busy_until[root] = last_use[oid]
+                for k in range(len(node.inputs)):
+                    var iid = Int(node.inputs[k].name)
+                    var in_root = (
+                        buffer_aliases[iid] if buffer_aliases[iid] >= 0 else iid
                     )
+                    if in_root == root:
+                        abort(
+                            "Buffer alias validation failed: node output"
+                            " aliases own input"
+                        )
