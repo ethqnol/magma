@@ -152,6 +152,20 @@ self-contained PRs with minimal ambiguity.
     single-tile strips) in `magma/autograd/ops/matmul.mojo`, supporting
     `float32`, `float64`, `float16`, and `bfloat16` across `linux-64` and
     `osx-arm64`.
+  - **Transformer glue-op optimizations (shipped):**
+    - `transpose_b` attribute on `DOT`/`DOT_ADD` plus automatic
+      `g.compile()` fusion of single-use last-two-axes
+      `TRANSPOSE -> DOT`/`DOT_ADD`.
+    - Cache-tiled (`TILE = 16`) last-two-axes and contiguous 4D
+      `(0, 2, 1, 3)` head-permute fast paths in `transpose`.
+    - Zero-copy `RESHAPE`/`FLATTEN` buffer aliasing in `g.compile()`
+      (skips forward `unsafe_memcpy`; keeps backward `grads` unaliased).
+    - Measured back-to-back vs `main` (`e00a62d`, Mojo `1.3.0`, Pure Mojo,
+      `powersave` governor): `tiny_gpt_train_step` **4.81x** faster
+      (`15.16 -> 3.15 ms`), `gpt2_infer_step` **1.48x** faster
+      (`2.18 -> 1.47 ms`, memory `4.50 -> 4.00 MB`), and
+      `causal_mha_2x4x32x128_fwdbwd` **1.16x** faster
+      (`1.15 -> 0.99 ms`, memory `1.41 -> 1.35 MB`).
   - **`Conv2d` workspace reuse & direct/blocked kernels:** Border-only
     `im2col` zeroing, `1x1` zero-copy fast path, uninitialized batch scratch
     reuse, and parallel `grad_kernel` are shipped; direct/blocked spatial

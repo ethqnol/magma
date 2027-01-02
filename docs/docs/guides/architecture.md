@@ -21,8 +21,20 @@ Magma separates **graph construction** (at `comptime`) from **numerical executio
 Calling `g.compile()` (or `g.compile(CompileOptions(...))`) runs static optimization passes at `comptime` before `Model[graph]` is instantiated:
 
 1. **Dead-Node Elimination (DNE):** Prunes unreachable nodes and unused intermediates from `g.outputs` and `g.loss_out`.
-2. **Operator Fusion:** Fuses `DOT + ADD` (`DOT_ADD`), scaled-masked `SOFTMAX` (`FUSED_SOFTMAX`), and residual + norm (`ADD_RMSNORM`, `ADD_LAYERNORM`).
-3. **Static Activation Buffer Reuse:** Computes liveness intervals across forward and backward passes and aliases non-overlapping same-shape, same-dtype intermediates in `Collection` to reduce peak memory.
+2. **Operator Fusion:** Fuses `DOT + ADD` (`DOT_ADD`), single-use last-two-axes `TRANSPOSE -> DOT`/`DOT_ADD` (`transpose_b=1`), scaled-masked `SOFTMAX` (`FUSED_SOFTMAX`), and residual + norm (`ADD_RMSNORM`, `ADD_LAYERNORM`).
+3. **Static Activation Buffer Reuse & Zero-Copy Views:** Computes liveness intervals across forward and backward passes and aliases non-overlapping same-shape, same-dtype intermediates in `Collection` to reduce peak memory. `RESHAPE` and `FLATTEN` nodes alias their input's physical slot directly and skip the forward copy (while keeping backward `grads` unaliased for exact accumulation).
+
+## Kernel Fast Paths & Transformer Glue-Op Benchmarks
+
+- **Direct `transpose_b` GEMM:** `DOT` and `DOT_ADD` accept an optional `transpose_b=1` attribute (and `g.compile()` automatically folds single-use last-two-axes `TRANSPOSE` operands), eliminating materialized weight/key transposes in linear layers, tied LM heads, and attention.
+- **Cache-tiled & 4D head-permute `TRANSPOSE`:** `transpose` uses a contiguous 4D `(0, 2, 1, 3)` head-permute fast path and a `TILE=16` cache-tiled last-two-axes transpose for forward and `accumulate=True` backward passes.
+- **Pure Mojo apples-to-apples highlights** (AMD Ryzen AI 5 PRO 340, 12 logical cores, Linux 7.3.11-arch1-2, Mojo `1.3.0 (421b1046)`, `powersave`/`power` EPP governor, back-to-back vs `main` `e00a62d`; PyTorch `2.9.1+cu128`, 6 CPU threads):
+
+| Workload | `main` Compiled (ms) | This Change Compiled (ms) | Speedup vs `main` | Memory (`main` → After) | PyTorch CPU (ms) |
+| :--- | ---: | ---: | ---: | :--- | ---: |
+| `causal_mha_2x4x32x128_fwdbwd` | 1.15 | 0.99 | **1.16x** | 1.41 MB → 1.35 MB | 1.01 |
+| `tiny_gpt_train_step` | 15.16 | 3.15 | **4.81x** | 4.80 MB → 4.64 MB | 5.36 |
+| `gpt2_infer_step` | 2.18 | 1.47 | **1.48x** | 4.50 MB → 4.00 MB | 1.58 |
 
 ## Execution Entrypoints
 

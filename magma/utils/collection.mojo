@@ -168,8 +168,11 @@ struct Collection(Copyable, Movable, Sized):
             abort("Alias target symbol not found in Collection.")
         if self._slots[target_idx].dtype != symbol.dtype:
             abort("Alias target dtype does not match symbol dtype.")
-        if self._slots[target_idx].shape != symbol.shape:
-            abort("Alias target shape does not match symbol shape.")
+        if (
+            self._slots[target_idx].shape.num_elements()
+            != symbol.shape.num_elements()
+        ):
+            abort("Alias target element count does not match symbol shape.")
         self._register_symbol(symbol.name, target_idx)
 
     def get_index(self, symbol: Symbol) -> Int:
@@ -203,7 +206,7 @@ struct Collection(Copyable, Movable, Sized):
             .unsafe_bitcast[Scalar[dt]]()
             .unsafe_origin_cast[origin_of(self)]()
         )
-        return ImmTensorView[dt, origin_of(self)](ptr, self._slots[idx].shape)
+        return ImmTensorView[dt, origin_of(self)](ptr, symbol.shape)
 
     def mut_view[
         dt: DType = dtype
@@ -216,7 +219,7 @@ struct Collection(Copyable, Movable, Sized):
             .unsafe_bitcast[Scalar[dt]]()
             .unsafe_origin_cast[origin_of(self)]()
         )
-        return MutTensorView[dt, origin_of(self)](ptr, self._slots[idx].shape)
+        return MutTensorView[dt, origin_of(self)](ptr, symbol.shape)
 
     def unsafe_disjoint_imm_view[
         dt: DType = dtype
@@ -230,9 +233,7 @@ struct Collection(Copyable, Movable, Sized):
             .unsafe_bitcast[Scalar[dt]]()
             .unsafe_origin_cast[ImmUntrackedOrigin]()
         )
-        return ImmTensorView[dt, ImmUntrackedOrigin](
-            ptr, self._slots[idx].shape
-        )
+        return ImmTensorView[dt, ImmUntrackedOrigin](ptr, symbol.shape)
 
     def unsafe_disjoint_mut_view[
         dt: DType = dtype
@@ -245,9 +246,7 @@ struct Collection(Copyable, Movable, Sized):
             .unsafe_bitcast[Scalar[dt]]()
             .unsafe_origin_cast[MutUntrackedOrigin]()
         )
-        return MutTensorView[dt, MutUntrackedOrigin](
-            ptr, self._slots[idx].shape
-        )
+        return MutTensorView[dt, MutUntrackedOrigin](ptr, symbol.shape)
 
     def copy_in[T: TensorInput](mut self, symbol: Symbol, value: T):
         """Copy bytes from any TensorInput into an existing slot."""
